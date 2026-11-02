@@ -6035,9 +6035,8 @@ dependencies = [
 
 [[package]]
 name = "pallas-addresses"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a548ccb4cf46af274a59413f021b793abe633a34b4f17133074260dcf272d3b"
+version = "1.5.0-rc.3"
+source = "git+https://github.com/jpraynaud/pallas.git?rev=d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7#d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7"
 dependencies = [
  "base58",
  "bech32 0.11.1",
@@ -6051,9 +6050,8 @@ dependencies = [
 
 [[package]]
 name = "pallas-codec"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfbf2abbb5ec47fad26de900cf99311f59a46f393b78cf92f33f4f470f8e38f0"
+version = "1.5.0-rc.3"
+source = "git+https://github.com/jpraynaud/pallas.git?rev=d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7#d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7"
 dependencies = [
  "hex",
  "minicbor",
@@ -6063,9 +6061,8 @@ dependencies = [
 
 [[package]]
 name = "pallas-crypto"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12b1121bd34b59c454602ba7c51d08ae37c2e8d39020326282003a9dbeb5bcc1"
+version = "1.5.0-rc.3"
+source = "git+https://github.com/jpraynaud/pallas.git?rev=d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7#d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7"
 dependencies = [
  "cryptoxide",
  "hex",
@@ -6077,9 +6074,8 @@ dependencies = [
 
 [[package]]
 name = "pallas-hardano"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af0a762b0887b3275810fe455a175d983720a918c4175fcfd2202ebbaacbe4bc"
+version = "1.5.0-rc.3"
+source = "git+https://github.com/jpraynaud/pallas.git?rev=d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7#d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7"
 dependencies = [
  "binary-layout",
  "hex",
@@ -6098,9 +6094,8 @@ dependencies = [
 
 [[package]]
 name = "pallas-network"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38c54b3a77697aa0312ef00d41e329b633483c4b60352baf251a4866917fcc16"
+version = "1.5.0-rc.3"
+source = "git+https://github.com/jpraynaud/pallas.git?rev=d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7#d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7"
 dependencies = [
  "byteorder",
  "hex",
@@ -6116,9 +6111,8 @@ dependencies = [
 
 [[package]]
 name = "pallas-primitives"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52dd3d353b2a5f839e7f3473d35acc0f9dac9e7347802ce8160d751b3678fcaa"
+version = "1.5.0-rc.3"
+source = "git+https://github.com/jpraynaud/pallas.git?rev=d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7#d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7"
 dependencies = [
  "hex",
  "pallas-codec",
@@ -6129,9 +6123,8 @@ dependencies = [
 
 [[package]]
 name = "pallas-traverse"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b0895433f7e2b4c2b12f43d4d1bcf19a95c8237f2ef1d9dedb9e9dcb264be2c"
+version = "1.5.0-rc.3"
+source = "git+https://github.com/jpraynaud/pallas.git?rev=d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7#d090bbd9fbb3ab73bd9fb0f7fc6bca80b8a98aa7"
 dependencies = [
  "hex",
  "itertools 0.14.0",
