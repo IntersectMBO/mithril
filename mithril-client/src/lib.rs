@@ -54,6 +54,11 @@
 //!     include_ancillary: true,
 //!     ..DownloadUnpackOptions::default()
 //! };
+//! let verified_digests = client
+//!     .cardano_database_v2()
+//!     .download_and_verify_digests(&certificate, &cardano_database_snapshot)
+//!     .await?;
+//!
 //! client
 //!     .cardano_database_v2()
 //!     .download_unpack(
@@ -62,11 +67,6 @@
 //!         &target_directory,
 //!         download_unpack_options,
 //!     )
-//!     .await?;
-//!
-//! let verified_digests = client
-//!     .cardano_database_v2()
-//!     .download_and_verify_digests(&certificate, &cardano_database_snapshot)
 //!     .await?;
 //!
 //! let full_restoration = immutable_file_range == ImmutableFileRange::Full;

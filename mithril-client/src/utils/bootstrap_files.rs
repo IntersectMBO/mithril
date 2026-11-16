@@ -6,8 +6,11 @@ use mithril_common::CardanoNetwork;
 
 use crate::MithrilResult;
 
-const CLEAN_FILE_NAME: &str = "clean";
-const PROTOCOL_MAGIC_ID_FILENAME: &str = "protocolMagicId";
+/// Name of the marker file telling the Cardano node that the database was cleanly shut down.
+pub const CLEAN_FILE_NAME: &str = "clean";
+
+/// Name of the file holding the network magic of the database.
+pub const PROTOCOL_MAGIC_ID_FILENAME: &str = "protocolMagicId";
 
 pub fn create_bootstrap_node_files(
     logger: &Logger,
