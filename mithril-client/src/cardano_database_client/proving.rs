@@ -1,6 +1,7 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt, fs,
+    io::ErrorKind,
     ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::Arc,
@@ -14,6 +15,7 @@ use mithril_cardano_node_internal_database::{
     IMMUTABLE_DIR,
     digesters::{CardanoImmutableDigester, ImmutableDigester, ImmutableDigesterError},
     entities::ImmutableFile,
+    immutable_trio_names,
 };
 use mithril_common::{
     crypto_helper::{MKProof, MKTree, MKTreeNode, MKTreeStoreInMemory},
@@ -48,6 +50,9 @@ pub struct VerifiedDigests {
 
 const MERKLE_PROOF_COMPUTATION_ERROR: &str = "Merkle proof computation failed";
 
+/// Maximum size in bytes of a downloaded digests file, read before it is authenticated.
+const MAXIMUM_DIGESTS_FILE_SIZE: u64 = 100 * 1024 * 1024;
+
 /// Type containing the lists of immutable files that are missing or tampered.
 #[derive(Debug, PartialEq)]
 pub struct ImmutableVerificationResult {
@@ -59,6 +64,23 @@ pub struct ImmutableVerificationResult {
     pub tampered: Vec<ImmutableFileName>,
     /// List of non-verifiable immutable files.
     pub non_verifiable: Vec<ImmutableFileName>,
+}
+
+/// Error raised when the downloaded digests can not be the ones the certificate signs.
+#[derive(Error, Debug, PartialEq, Eq)]
+pub enum CardanoDatabaseDigestsError {
+    /// The downloaded digests hold no digest for an expected immutable file.
+    #[error("Missing digest for immutable file '{0}' in the downloaded digests")]
+    MissingDigest(ImmutableFileName),
+
+    /// The downloaded digests file is larger than the maximum size accepted.
+    #[error("The downloaded digests file is too large: {size} bytes, maximum {maximum} bytes")]
+    DigestsFileTooLarge {
+        /// Size of the downloaded digests file in bytes.
+        size: u64,
+        /// Maximum size accepted in bytes.
+        maximum: u64,
+    },
 }
 
 /// Cardano database Verification related errors.
@@ -238,22 +260,13 @@ impl InternalArtifactProver {
             .await?;
         let last_immutable_file_number = cardano_database_snapshot.beacon.immutable_file_number;
 
-        let downloaded_digests = self.read_digest_file(&digest_target_dir)?;
+        let downloaded_digests = self.read_digest_file(&digest_target_dir);
         delete_directory(&digest_target_dir)?;
+        let downloaded_digests = downloaded_digests?;
 
-        let filtered_digests = downloaded_digests
-            .clone()
-            .into_iter()
-            .filter(|(immutable_file_name, _)| {
-                match ImmutableFile::new(Path::new(immutable_file_name).to_path_buf()) {
-                    Ok(immutable_file) => immutable_file.number <= last_immutable_file_number,
-                    Err(_) => false,
-                }
-            })
-            .collect::<BTreeMap<_, _>>();
-
-        let filtered_digests_values = filtered_digests.values().collect::<Vec<_>>();
-        let merkle_tree: MKTree<MKTreeStoreInMemory> = MKTree::new(&filtered_digests_values)?;
+        let digests = Self::digests_up_to(&downloaded_digests, last_immutable_file_number)?;
+        let digests_values = digests.values().collect::<Vec<_>>();
+        let merkle_tree: MKTree<MKTreeStoreInMemory> = MKTree::new(&digests_values)?;
 
         Self::check_merkle_root_is_signed_by_certificate(
             certificate,
@@ -261,32 +274,72 @@ impl InternalArtifactProver {
         )?;
 
         Ok(VerifiedDigests {
-            digests: filtered_digests,
+            digests,
             merkle_tree,
         })
+    }
+
+    /// The digests of every immutable file from the first one to the beacon, in file name order.
+    ///
+    /// The signed Merkle tree has one leaf per expected file, so a digests list with a missing
+    /// file cannot be the list the certificate commits to and is rejected before the root check.
+    fn digests_up_to(
+        downloaded_digests: &BTreeMap<ImmutableFileName, HexEncodedDigest>,
+        last_immutable_file_number: ImmutableFileNumber,
+    ) -> MithrilResult<BTreeMap<ImmutableFileName, HexEncodedDigest>> {
+        ImmutableFileRange::Full
+            .to_range_inclusive(last_immutable_file_number)?
+            .flat_map(immutable_trio_names)
+            .map(|immutable_file_name| {
+                let digest = downloaded_digests.get(&immutable_file_name).ok_or_else(|| {
+                    CardanoDatabaseDigestsError::MissingDigest(immutable_file_name.clone())
+                })?;
+
+                Ok((immutable_file_name, digest.clone()))
+            })
+            .collect()
     }
 
     fn immutable_dir(db_dir: &Path) -> PathBuf {
         db_dir.join(IMMUTABLE_DIR)
     }
 
+    /// The immutable files of the range that were not hashed, a file replaced by anything but a
+    /// regular file counts as missing.
     fn list_missing_immutable_files(
-        database_dir: &Path,
+        computed_digest_entries: &BTreeMap<ImmutableFile, HexEncodedDigest>,
         immutable_file_number_range: &RangeInclusive<ImmutableFileNumber>,
     ) -> Vec<ImmutableFileName> {
-        let immutable_dir = Self::immutable_dir(database_dir);
-        let mut missing_files = Vec::new();
+        let hashed_file_names = computed_digest_entries
+            .keys()
+            .map(|immutable_file| immutable_file.filename.as_str())
+            .collect::<BTreeSet<_>>();
 
-        for immutable_file_number in immutable_file_number_range.clone() {
-            for immutable_type in ["chunk", "primary", "secondary"] {
-                let file_name = format!("{immutable_file_number:05}.{immutable_type}");
-                if !immutable_dir.join(&file_name).exists() {
-                    missing_files.push(ImmutableFileName::from(file_name));
-                }
-            }
-        }
+        immutable_file_number_range
+            .clone()
+            .flat_map(immutable_trio_names)
+            .filter(|file_name| !hashed_file_names.contains(file_name.as_str()))
+            .collect()
+    }
 
-        missing_files
+    /// The file names that still have an entry in the immutable directory.
+    ///
+    /// Allowing missing immutable files only tolerates the files that are absent: an entry that
+    /// exists without being a regular file (a directory, a symbolic link) is never hashed and
+    /// must not pass as absent.
+    fn keep_existing_entries(
+        immutable_dir: &Path,
+        immutable_file_names: Vec<ImmutableFileName>,
+    ) -> Vec<ImmutableFileName> {
+        immutable_file_names
+            .into_iter()
+            .filter(|file_name| {
+                !matches!(
+                    immutable_dir.join(file_name).symlink_metadata(),
+                    Err(error) if error.kind() == ErrorKind::NotFound
+                )
+            })
+            .collect()
     }
 
     pub async fn verify_cardano_database(
@@ -301,24 +354,39 @@ impl InternalArtifactProver {
         let immutable_file_number_range = immutable_file_range
             .to_range_inclusive(cardano_database_snapshot.beacon.immutable_file_number)
             .map_err(CardanoDatabaseVerificationError::ImmutableFilesRangeCreation)?;
-        let missing_immutable_files = if allow_missing {
-            vec![]
-        } else {
-            Self::list_missing_immutable_files(database_dir, &immutable_file_number_range)
-        };
         let immutable_digester = CardanoImmutableDigester::new(None, self.logger.clone());
         let computed_digest_entries = immutable_digester
-            .compute_digests_for_range(database_dir, &immutable_file_number_range)
+            .compute_digests_for_range(
+                &Self::immutable_dir(database_dir),
+                &immutable_file_number_range,
+            )
             .await?
             .entries;
+        let not_hashed_immutable_files = Self::list_missing_immutable_files(
+            &computed_digest_entries,
+            &immutable_file_number_range,
+        );
+        let missing_immutable_files = if allow_missing {
+            Self::keep_existing_entries(
+                &Self::immutable_dir(database_dir),
+                not_hashed_immutable_files,
+            )
+        } else {
+            not_hashed_immutable_files
+        };
         let computed_digests = computed_digest_entries
             .values()
             .map(MKTreeNode::from)
             .collect::<Vec<_>>();
 
+        let not_verified =
+            verified_digests.list_immutable_files_not_verified(&computed_digest_entries);
+
         let proof_result = verified_digests.merkle_tree.compute_proof(&computed_digests);
         if let Ok(ref merkle_proof) = proof_result
             && missing_immutable_files.is_empty()
+            && not_verified.tampered_files.is_empty()
+            && not_verified.non_verifiable_files.is_empty()
         {
             merkle_proof
                 .verify()
@@ -327,19 +395,19 @@ impl InternalArtifactProver {
             return Ok(merkle_proof.clone());
         }
 
-        let (tampered, non_verifiable) = match proof_result {
-            Err(e) => {
-                warn!(self.logger, "{MERKLE_PROOF_COMPUTATION_ERROR}: {e:}");
-                let verified_digests =
-                    verified_digests.list_immutable_files_not_verified(&computed_digest_entries);
-
-                (
-                    verified_digests.tampered_files,
-                    verified_digests.non_verifiable_files,
-                )
+        let (tampered, non_verifiable) = (
+            not_verified.tampered_files,
+            not_verified.non_verifiable_files,
+        );
+        if let Err(e) = proof_result {
+            warn!(self.logger, "{MERKLE_PROOF_COMPUTATION_ERROR}: {e:}");
+            if missing_immutable_files.is_empty()
+                && tampered.is_empty()
+                && non_verifiable.is_empty()
+            {
+                return Err(CardanoDatabaseVerificationError::MerkleProofVerification(e));
             }
-            Ok(_) => (vec![], vec![]),
-        };
+        }
         Err(
             CardanoDatabaseVerificationError::ImmutableFilesVerification(
                 ImmutableVerificationResult {
@@ -418,6 +486,16 @@ impl InternalArtifactProver {
         }
 
         let digest_file = &digest_files[0];
+        let digest_file_size = fs::metadata(digest_file)
+            .with_context(|| format!("Failed reading digest file size: {digest_file:?}"))?
+            .len();
+        if digest_file_size > MAXIMUM_DIGESTS_FILE_SIZE {
+            return Err(CardanoDatabaseDigestsError::DigestsFileTooLarge {
+                size: digest_file_size,
+                maximum: MAXIMUM_DIGESTS_FILE_SIZE,
+            }
+            .into());
+        }
         let content = fs::read_to_string(digest_file)
             .with_context(|| format!("Failed reading digest file: {digest_file:?}"))?;
         let digest_messages: Vec<CardanoDatabaseDigestListItemMessage> =
@@ -576,6 +654,7 @@ mod tests {
             messages::DigestsMessagePart,
         };
 
+        use crate::cardano_database_client::CardanoDatabaseClient;
         use crate::utils::TimestampTempDirectoryProvider;
 
         use super::*;
@@ -606,9 +685,11 @@ mod tests {
             Ok(())
         }
 
-        fn build_digests_map(size: usize) -> BTreeMap<ImmutableFile, HexEncodedDigest> {
+        fn build_digests_map(
+            range: RangeInclusive<ImmutableFileNumber>,
+        ) -> BTreeMap<ImmutableFile, HexEncodedDigest> {
             let mut digests = BTreeMap::new();
-            for i in 1..=size {
+            for i in range {
                 for name in ["chunk", "primary", "secondary"] {
                     let immutable_file_name = format!("{i:05}.{name}");
                     let immutable_file =
@@ -621,37 +702,29 @@ mod tests {
             digests
         }
 
-        #[tokio::test]
-        async fn download_and_verify_digest_should_return_digest_map_according_to_beacon() {
-            let beacon = CardanoDbBeacon {
-                epoch: Epoch(123),
-                immutable_file_number: 42,
-            };
-            let hightest_immutable_number_in_digest_file =
-                123 + beacon.immutable_file_number as usize;
-            let digests_in_certificate_map =
-                build_digests_map(beacon.immutable_file_number as usize);
-            let protocol_message_merkle_root = {
-                let digests_in_certificate_values =
-                    digests_in_certificate_map.values().cloned().collect::<Vec<_>>();
-                let certificate_merkle_tree: MKTree<MKTreeStoreInMemory> =
-                    MKTree::new(&digests_in_certificate_values).unwrap();
-
-                certificate_merkle_tree.compute_root().unwrap().to_hex()
-            };
+        fn certificate_signing_digests(
+            digests: &BTreeMap<ImmutableFile, HexEncodedDigest>,
+        ) -> CertificateMessage {
+            let digests_values = digests.values().cloned().collect::<Vec<_>>();
+            let merkle_tree: MKTree<MKTreeStoreInMemory> = MKTree::new(&digests_values).unwrap();
             let mut protocol_message = ProtocolMessage::new();
             protocol_message.set_message_part(
                 ProtocolMessagePartKey::CardanoDatabaseMerkleRoot,
-                protocol_message_merkle_root,
+                merkle_tree.compute_root().unwrap().to_hex(),
             );
-            let certificate = CertificateMessage {
+
+            CertificateMessage {
                 protocol_message: protocol_message.clone(),
                 signed_message: protocol_message.compute_hash(),
                 ..CertificateMessage::dummy()
-            };
+            }
+        }
 
-            let digests_location = "http://whatever/digests.json";
-            let cardano_database_snapshot = CardanoDatabaseSnapshotMessage {
+        fn snapshot_with_digests_location(
+            beacon: CardanoDbBeacon,
+            digests_location: &str,
+        ) -> CardanoDatabaseSnapshotMessage {
+            CardanoDatabaseSnapshotMessage {
                 beacon,
                 digests: DigestsMessagePart {
                     size_uncompressed: 1024,
@@ -661,21 +734,91 @@ mod tests {
                     }],
                 },
                 ..CardanoDatabaseSnapshotMessage::dummy()
-            };
-            let temp_directory_provider =
-                Arc::new(TimestampTempDirectoryProvider::new(current_function!()));
+            }
+        }
+
+        fn client_serving_digests_file(
+            digests_location: &str,
+            digests_in_file: BTreeMap<ImmutableFile, HexEncodedDigest>,
+            temp_directory_provider: Arc<TimestampTempDirectoryProvider>,
+        ) -> CardanoDatabaseClient {
             let digest_target_dir = temp_directory_provider.temp_dir();
-            let digest_target_dir_clone = digest_target_dir.clone();
             let http_file_downloader = Arc::new(
                 MockFileDownloaderBuilder::default()
                     .with_file_uri(digests_location)
                     .with_target_dir(digest_target_dir.clone())
                     .with_compression(None)
                     .with_returning(Box::new(move |_, _, _, _, _| {
-                        write_digest_file(
-                            &digest_target_dir_clone,
-                            &build_digests_map(hightest_immutable_number_in_digest_file),
-                        )?;
+                        write_digest_file(&digest_target_dir, &digests_in_file)?;
+
+                        Ok(())
+                    }))
+                    .build(),
+            );
+
+            CardanoDatabaseClientDependencyInjector::new()
+                .with_http_file_downloader(http_file_downloader)
+                .with_temp_directory_provider(temp_directory_provider)
+                .build_cardano_database_client()
+        }
+
+        #[tokio::test]
+        async fn download_and_verify_digest_should_return_digest_map_according_to_beacon() {
+            let beacon = CardanoDbBeacon {
+                epoch: Epoch(123),
+                immutable_file_number: 42,
+            };
+            let digests_in_certificate = build_digests_map(0..=beacon.immutable_file_number);
+            let certificate = certificate_signing_digests(&digests_in_certificate);
+            let digests_location = "http://whatever/digests.json";
+            let temp_directory_provider =
+                Arc::new(TimestampTempDirectoryProvider::new(current_function!()));
+            let digest_target_dir = temp_directory_provider.temp_dir();
+            let client = client_serving_digests_file(
+                digests_location,
+                build_digests_map(0..=123 + beacon.immutable_file_number),
+                temp_directory_provider,
+            );
+
+            let verified_digests = client
+                .download_and_verify_digests(
+                    &certificate,
+                    &snapshot_with_digests_location(beacon, digests_location),
+                )
+                .await
+                .unwrap();
+
+            let expected_digests = digests_in_certificate
+                .iter()
+                .map(|(immutable_file, digest)| {
+                    (immutable_file.filename.clone(), digest.to_string())
+                })
+                .collect();
+            assert_eq!(verified_digests.digests, expected_digests);
+            assert!(!digest_target_dir.exists());
+        }
+
+        #[tokio::test]
+        async fn download_and_verify_digest_rejects_an_oversized_digests_file_before_parsing_it() {
+            let beacon = CardanoDbBeacon {
+                epoch: Epoch(123),
+                immutable_file_number: 5,
+            };
+            let certificate =
+                certificate_signing_digests(&build_digests_map(0..=beacon.immutable_file_number));
+            let digests_location = "http://whatever/digests.json";
+            let temp_directory_provider =
+                Arc::new(TimestampTempDirectoryProvider::new(current_function!()));
+            let digest_target_dir = temp_directory_provider.temp_dir();
+            let http_file_downloader = Arc::new(
+                MockFileDownloaderBuilder::default()
+                    .with_file_uri(digests_location)
+                    .with_target_dir(digest_target_dir.clone())
+                    .with_compression(None)
+                    .with_returning(Box::new(move |_, _, _, _, _| {
+                        fs::create_dir_all(&digest_target_dir)?;
+                        fs::File::create(digest_target_dir.join("digests.json"))?
+                            .set_len(MAXIMUM_DIGESTS_FILE_SIZE + 1)?;
 
                         Ok(())
                     }))
@@ -686,20 +829,143 @@ mod tests {
                 .with_temp_directory_provider(temp_directory_provider)
                 .build_cardano_database_client();
 
-            let verified_digests = client
-                .download_and_verify_digests(&certificate, &cardano_database_snapshot)
+            let error = match client
+                .download_and_verify_digests(
+                    &certificate,
+                    &snapshot_with_digests_location(beacon, digests_location),
+                )
                 .await
-                .unwrap();
+            {
+                Err(error) => error,
+                Ok(_) => panic!("an oversized digests file must be rejected"),
+            };
 
-            let expected_digests_in_certificate = digests_in_certificate_map
-                .iter()
-                .map(|(immutable_file, digest)| {
-                    (immutable_file.filename.clone(), digest.to_string())
+            assert!(
+                error.downcast_ref::<serde_json::Error>().is_none(),
+                "the oversized digests file was read and parsed"
+            );
+            assert_eq!(
+                error.downcast_ref::<CardanoDatabaseDigestsError>(),
+                Some(&CardanoDatabaseDigestsError::DigestsFileTooLarge {
+                    size: MAXIMUM_DIGESTS_FILE_SIZE + 1,
+                    maximum: MAXIMUM_DIGESTS_FILE_SIZE,
                 })
-                .collect();
-            assert_eq!(verified_digests.digests, expected_digests_in_certificate);
+            );
+        }
 
+        #[tokio::test]
+        async fn download_and_verify_digest_removes_the_digests_directory_of_a_rejected_digests_file()
+        {
+            let beacon = CardanoDbBeacon {
+                epoch: Epoch(123),
+                immutable_file_number: 5,
+            };
+            let certificate =
+                certificate_signing_digests(&build_digests_map(0..=beacon.immutable_file_number));
+            let digests_location = "http://whatever/digests.json";
+            let temp_directory_provider =
+                Arc::new(TimestampTempDirectoryProvider::new(current_function!()));
+            let digest_target_dir = temp_directory_provider.temp_dir();
+            let downloaded_digest_target_dir = digest_target_dir.clone();
+            let http_file_downloader = Arc::new(
+                MockFileDownloaderBuilder::default()
+                    .with_file_uri(digests_location)
+                    .with_target_dir(digest_target_dir.clone())
+                    .with_compression(None)
+                    .with_returning(Box::new(move |_, _, _, _, _| {
+                        fs::create_dir_all(&downloaded_digest_target_dir)?;
+                        fs::File::create(downloaded_digest_target_dir.join("digests.json"))?
+                            .set_len(MAXIMUM_DIGESTS_FILE_SIZE + 1)?;
+
+                        Ok(())
+                    }))
+                    .build(),
+            );
+            let client = CardanoDatabaseClientDependencyInjector::new()
+                .with_http_file_downloader(http_file_downloader)
+                .with_temp_directory_provider(temp_directory_provider)
+                .build_cardano_database_client();
+
+            let result = client
+                .download_and_verify_digests(
+                    &certificate,
+                    &snapshot_with_digests_location(beacon, digests_location),
+                )
+                .await;
+
+            assert!(result.is_err(), "an oversized digests file must be rejected");
             assert!(!digest_target_dir.exists());
+        }
+
+        #[tokio::test]
+        async fn download_and_verify_digest_fails_when_the_signed_digests_skip_an_immutable_file() {
+            let beacon = CardanoDbBeacon {
+                epoch: Epoch(123),
+                immutable_file_number: 5,
+            };
+            let mut digests_with_a_gap = build_digests_map(0..=beacon.immutable_file_number);
+            digests_with_a_gap
+                .retain(|immutable_file, _| immutable_file.filename != "00003.primary");
+            let certificate = certificate_signing_digests(&digests_with_a_gap);
+            let digests_location = "http://whatever/digests.json";
+            let client = client_serving_digests_file(
+                digests_location,
+                digests_with_a_gap,
+                Arc::new(TimestampTempDirectoryProvider::new(current_function!())),
+            );
+
+            let error = match client
+                .download_and_verify_digests(
+                    &certificate,
+                    &snapshot_with_digests_location(beacon, digests_location),
+                )
+                .await
+            {
+                Err(error) => error,
+                Ok(_) => panic!("a digests list with a gap must be rejected even when signed"),
+            };
+
+            assert_eq!(
+                error.downcast_ref::<CardanoDatabaseDigestsError>(),
+                Some(&CardanoDatabaseDigestsError::MissingDigest(
+                    "00003.primary".to_string()
+                ))
+            );
+        }
+
+        #[tokio::test]
+        async fn download_and_verify_digest_fails_when_the_signed_digests_start_after_the_first_immutable_file()
+         {
+            let beacon = CardanoDbBeacon {
+                epoch: Epoch(123),
+                immutable_file_number: 5,
+            };
+            let digests_from_the_second_file = build_digests_map(1..=beacon.immutable_file_number);
+            let certificate = certificate_signing_digests(&digests_from_the_second_file);
+            let digests_location = "http://whatever/digests.json";
+            let client = client_serving_digests_file(
+                digests_location,
+                digests_from_the_second_file,
+                Arc::new(TimestampTempDirectoryProvider::new(current_function!())),
+            );
+
+            let error = match client
+                .download_and_verify_digests(
+                    &certificate,
+                    &snapshot_with_digests_location(beacon, digests_location),
+                )
+                .await
+            {
+                Err(error) => error,
+                Ok(_) => panic!("a digests list without the first immutable file must be rejected"),
+            };
+
+            assert_eq!(
+                error.downcast_ref::<CardanoDatabaseDigestsError>(),
+                Some(&CardanoDatabaseDigestsError::MissingDigest(
+                    "00000.chunk".to_string()
+                ))
+            );
         }
     }
 
@@ -1003,24 +1269,29 @@ mod tests {
     }
 
     mod list_missing_immutable_files {
-        use mithril_cardano_node_internal_database::test::DummyCardanoDbBuilder;
-        use mithril_common::temp_dir_create;
+        use std::ops::RangeInclusive;
 
         use super::*;
 
+        fn hashed_entries(
+            immutable_file_numbers: RangeInclusive<ImmutableFileNumber>,
+            removed_file_names: &[&str],
+        ) -> BTreeMap<ImmutableFile, HexEncodedDigest> {
+            immutable_file_numbers
+                .flat_map(immutable_trio_names)
+                .filter(|file_name| !removed_file_names.contains(&file_name.as_str()))
+                .map(|file_name| {
+                    let immutable_file = ImmutableFile::new(PathBuf::from(&file_name)).unwrap();
+                    (immutable_file, format!("digest-{file_name}"))
+                })
+                .collect()
+        }
+
         #[test]
         fn should_return_empty_list_if_no_missing_files() {
-            let immutable_files_in_db = 1..=10;
-            let range_to_verify = 3..=5;
-            let cardano_db =
-                DummyCardanoDbBuilder::new(&format!("{}", temp_dir_create!().display()))
-                    .with_immutables(&immutable_files_in_db.collect::<Vec<_>>())
-                    .append_immutable_trio()
-                    .build();
-
             let missing_files = InternalArtifactProver::list_missing_immutable_files(
-                cardano_db.get_dir(),
-                &range_to_verify,
+                &hashed_entries(1..=10, &[]),
+                &(3..=5),
             );
 
             assert!(missing_files.is_empty());
@@ -1028,19 +1299,9 @@ mod tests {
 
         #[test]
         fn should_return_empty_list_if_missing_files_outside_range() {
-            let immutable_files_in_db = 1..=10;
-            let range_to_verify = 3..=5;
-            let cardano_db =
-                DummyCardanoDbBuilder::new(&format!("{}", temp_dir_create!().display()))
-                    .with_immutables(&immutable_files_in_db.collect::<Vec<_>>())
-                    .append_immutable_trio()
-                    .build();
-            let files_to_remove = vec!["00002.chunk", "00006.primary"];
-            remove_immutable_files(cardano_db.get_dir(), &files_to_remove);
-
             let missing_files = InternalArtifactProver::list_missing_immutable_files(
-                cardano_db.get_dir(),
-                &range_to_verify,
+                &hashed_entries(1..=10, &["00002.chunk", "00006.primary"]),
+                &(3..=5),
             );
 
             assert!(missing_files.is_empty());
@@ -1048,22 +1309,14 @@ mod tests {
 
         #[test]
         fn should_return_list_of_missing_files_inside_range() {
-            let immutable_files_in_db = 1..=10;
-            let range_to_verify = 3..=5;
-            let cardano_db =
-                DummyCardanoDbBuilder::new(&format!("{}", temp_dir_create!().display()))
-                    .with_immutables(&immutable_files_in_db.collect::<Vec<_>>())
-                    .append_immutable_trio()
-                    .build();
-            let files_to_remove = vec!["00004.chunk", "00005.primary"];
-            remove_immutable_files(cardano_db.get_dir(), &files_to_remove);
+            let files_not_hashed = ["00004.chunk", "00005.primary"];
 
             let missing_files = InternalArtifactProver::list_missing_immutable_files(
-                cardano_db.get_dir(),
-                &range_to_verify,
+                &hashed_entries(1..=10, &files_not_hashed),
+                &(3..=5),
             );
 
-            assert_eq!(missing_files, files_to_remove);
+            assert_eq!(missing_files, files_not_hashed);
         }
     }
 
@@ -1177,6 +1430,224 @@ mod tests {
             merkle_proof.verify().unwrap();
             let merkle_proof_root = merkle_proof.root().to_owned();
             assert_eq!(expected_merkle_root, merkle_proof_root);
+        }
+
+        #[tokio::test]
+        async fn fails_when_two_certified_immutable_files_are_swapped() {
+            let beacon = CardanoDbBeacon {
+                epoch: Epoch(123),
+                immutable_file_number: 10,
+            };
+            let immutable_file_range = 1..=15;
+            let immutable_file_range_to_prove = ImmutableFileRange::Range(2, 4);
+            let (database_dir, certificate, verified_digests) = prepare_db_and_verified_digests(
+                "verify_cardano_database_fails_when_two_certified_immutable_files_are_swapped",
+                &beacon,
+                &immutable_file_range,
+            )
+            .await;
+
+            let immutable_dir = InternalArtifactProver::immutable_dir(&database_dir);
+            let first = immutable_dir.join("00002.chunk");
+            let second = immutable_dir.join("00003.chunk");
+            let first_bytes = std::fs::read(&first).unwrap();
+            let second_bytes = std::fs::read(&second).unwrap();
+            std::fs::write(&first, &second_bytes).unwrap();
+            std::fs::write(&second, &first_bytes).unwrap();
+
+            let client =
+                CardanoDatabaseClientDependencyInjector::new().build_cardano_database_client();
+
+            let error = client
+                .verify_cardano_database(
+                    &certificate,
+                    &CardanoDatabaseSnapshotMessage::dummy(),
+                    &immutable_file_range_to_prove,
+                    false,
+                    &database_dir,
+                    &verified_digests,
+                )
+                .await
+                .expect_err("verify_cardano_database should reject swapped certified files");
+
+            let error_lists = match error {
+                CardanoDatabaseVerificationError::ImmutableFilesVerification(lists) => lists,
+                _ => panic!("Expected ImmutableFilesVerification error, got: {error}"),
+            };
+            let mut tampered = error_lists.tampered;
+            tampered.sort();
+            assert_eq!(
+                tampered,
+                to_vec_immutable_file_name(&["00002.chunk", "00003.chunk"])
+            );
+        }
+
+        #[tokio::test]
+        async fn fails_when_the_immutable_directory_is_only_found_nested_under_the_database_directory()
+         {
+            let beacon = CardanoDbBeacon {
+                epoch: Epoch(123),
+                immutable_file_number: 10,
+            };
+            let (dummy_database_dir, certificate, verified_digests) =
+                prepare_db_and_verified_digests(
+                    "verify_cardano_database_fails_when_the_immutable_directory_is_only_found_nested",
+                    &beacon,
+                    &(1..=15),
+                )
+                .await;
+            let database_dir = TempDir::create(
+                "cardano_database_client",
+                "verify_cardano_database_nested_immutable_directory",
+            );
+            std::fs::rename(&dummy_database_dir, database_dir.join("nested")).unwrap();
+            let client =
+                CardanoDatabaseClientDependencyInjector::new().build_cardano_database_client();
+
+            let error = client
+                .verify_cardano_database(
+                    &certificate,
+                    &CardanoDatabaseSnapshotMessage::dummy(),
+                    &ImmutableFileRange::Range(2, 4),
+                    true,
+                    &database_dir,
+                    &verified_digests,
+                )
+                .await
+                .expect_err("a nested immutable directory must not be picked up");
+
+            assert!(
+                matches!(
+                    error,
+                    CardanoDatabaseVerificationError::DigestsComputation(_)
+                ),
+                "unexpected error: {error}"
+            );
+        }
+
+        #[tokio::test]
+        async fn fails_with_the_merkle_proof_error_when_no_file_of_the_range_is_present_and_missing_is_allowed()
+         {
+            let beacon = CardanoDbBeacon {
+                epoch: Epoch(123),
+                immutable_file_number: 10,
+            };
+            let (database_dir, certificate, verified_digests) = prepare_db_and_verified_digests(
+                "verify_cardano_database_fails_with_the_merkle_proof_error_when_no_file_is_present",
+                &beacon,
+                &(1..=15),
+            )
+            .await;
+            let client =
+                CardanoDatabaseClientDependencyInjector::new().build_cardano_database_client();
+
+            let error = client
+                .verify_cardano_database(
+                    &certificate,
+                    &CardanoDatabaseSnapshotMessage::dummy(),
+                    &ImmutableFileRange::Range(0, 0),
+                    true,
+                    &database_dir,
+                    &verified_digests,
+                )
+                .await
+                .expect_err("a range without any file can not be proven");
+
+            assert!(
+                matches!(
+                    error,
+                    CardanoDatabaseVerificationError::MerkleProofVerification(_)
+                ),
+                "unexpected error: {error:?}"
+            );
+        }
+
+        async fn missing_files_reported_when_an_immutable_file_is_replaced(
+            test_name: &str,
+            replace_immutable_file: impl FnOnce(&Path),
+            allow_missing: bool,
+        ) -> Vec<ImmutableFileName> {
+            let beacon = CardanoDbBeacon {
+                epoch: Epoch(123),
+                immutable_file_number: 10,
+            };
+            let (database_dir, certificate, verified_digests) =
+                prepare_db_and_verified_digests(test_name, &beacon, &(1..=15)).await;
+            replace_immutable_file(
+                &InternalArtifactProver::immutable_dir(&database_dir).join("00003.chunk"),
+            );
+            let client =
+                CardanoDatabaseClientDependencyInjector::new().build_cardano_database_client();
+
+            let error = client
+                .verify_cardano_database(
+                    &certificate,
+                    &CardanoDatabaseSnapshotMessage::dummy(),
+                    &ImmutableFileRange::Range(2, 4),
+                    allow_missing,
+                    &database_dir,
+                    &verified_digests,
+                )
+                .await
+                .expect_err("an entry that is not a regular file is not a verified file");
+
+            match error {
+                CardanoDatabaseVerificationError::ImmutableFilesVerification(lists) => {
+                    lists.missing
+                }
+                _ => panic!("Expected ImmutableFilesVerification error, got: {error}"),
+            }
+        }
+
+        fn replace_by_a_directory(immutable_file: &Path) {
+            std::fs::remove_file(immutable_file).unwrap();
+            std::fs::create_dir(immutable_file).unwrap();
+        }
+
+        #[cfg(unix)]
+        fn replace_by_a_symbolic_link(immutable_file: &Path) {
+            std::fs::remove_file(immutable_file).unwrap();
+            std::os::unix::fs::symlink(immutable_file.with_extension("primary"), immutable_file)
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn reports_an_immutable_file_replaced_by_a_directory_as_missing() {
+            let missing_files = missing_files_reported_when_an_immutable_file_is_replaced(
+                "verify_cardano_database_reports_an_immutable_file_replaced_by_a_directory_as_missing",
+                replace_by_a_directory,
+                false,
+            )
+            .await;
+
+            assert_eq!(missing_files, to_vec_immutable_file_name(&["00003.chunk"]));
+        }
+
+        #[tokio::test]
+        async fn reports_an_immutable_file_replaced_by_a_directory_as_missing_when_missing_files_are_allowed()
+         {
+            let missing_files = missing_files_reported_when_an_immutable_file_is_replaced(
+                "verify_cardano_database_reports_an_immutable_file_replaced_by_a_directory_as_missing_when_missing_files_are_allowed",
+                replace_by_a_directory,
+                true,
+            )
+            .await;
+
+            assert_eq!(missing_files, to_vec_immutable_file_name(&["00003.chunk"]));
+        }
+
+        #[cfg(unix)]
+        #[tokio::test]
+        async fn reports_an_immutable_file_replaced_by_a_symbolic_link_as_missing_when_missing_files_are_allowed()
+         {
+            let missing_files = missing_files_reported_when_an_immutable_file_is_replaced(
+                "verify_cardano_database_reports_an_immutable_file_replaced_by_a_symbolic_link_as_missing_when_missing_files_are_allowed",
+                replace_by_a_symbolic_link,
+                true,
+            )
+            .await;
+
+            assert_eq!(missing_files, to_vec_immutable_file_name(&["00003.chunk"]));
         }
 
         #[tokio::test]

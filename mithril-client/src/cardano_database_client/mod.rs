@@ -190,7 +190,9 @@ cfg_fs! {
     pub use api::CardanoDatabaseImmutablesError;
     pub use download_unpack::{CardanoDatabaseDownloadError, DownloadUnpackOptions};
     pub use immutable_file_range::ImmutableFileRange;
-    pub use proving::{CardanoDatabaseVerificationError, ImmutableVerificationResult};
+    pub use proving::{
+        CardanoDatabaseDigestsError, CardanoDatabaseVerificationError, ImmutableVerificationResult,
+    };
     pub use proving::VerifiedDigests;
 }
 
