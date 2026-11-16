@@ -27,13 +27,13 @@ async fn cardano_db_snapshot_list_get_download_verify() {
     let cardano_db_snapshot_hash = "cardano_db_snapshot_hash";
     let certificate_hash = "certificate_hash";
     let cardano_db = DummyCardanoDbBuilder::new("cardano_db_snapshot_list_get_download_verify_db")
-        .with_immutables(&[1, 2, 3, 4])
+        .with_immutables(&[0, 1, 2, 3, 4])
         .append_immutable_trio()
         .with_legacy_ledger_snapshots(&[437, 537, 637])
         .with_volatile_files(&["blocks-0.dat", "blocks-1.dat"])
         .build();
     let digester = CardanoImmutableDigester::new(None, extensions::test_logger());
-    let range = 1..=4;
+    let range = 0..=4;
     let fake_aggregator = FakeAggregator::spawn_with_cardano_db_snapshot(
         CardanoDatabaseSnapshotV2Fixture {
             snapshot_hash: cardano_db_snapshot_hash,

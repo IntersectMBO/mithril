@@ -19,6 +19,8 @@ cfg_fs! {
     pub use bootstrap_files::*;
     pub use fs::*;
     pub use stream_reader::*;
+    #[cfg(test)]
+    pub(crate) use temp_dir_provider::MockTempDirectoryProvider;
     pub(crate) use temp_dir_provider::{TempDirectoryProvider, TimestampTempDirectoryProvider};
     pub(crate) use unexpected_downloaded_file_verifier::*;
     pub use vec_deque_extensions::VecDequeExtensions;
