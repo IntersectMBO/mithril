@@ -399,6 +399,14 @@ async fn main() -> mithril_client::MithrilResult<()> {
 
     // Note: the directory must already exist, and the user running this code must have read/write access to it.
     let target_directory = Path::new(".");
+    let verified_digests = client
+        .cardano_database_v2()
+        .download_and_verify_digests(
+            &certificate,
+            &snapshot
+        )
+        .await?;
+
     client
         .cardano_database_v2()
         .download_unpack(
@@ -406,14 +414,6 @@ async fn main() -> mithril_client::MithrilResult<()> {
             &immutable_file_range,
             &target_directory,
             download_unpack_options,
-        )
-        .await?;
-
-    let verified_digests = client
-        .cardano_database_v2()
-        .download_and_verify_digests(
-            &certificate,
-            &snapshot
         )
         .await?;
 
