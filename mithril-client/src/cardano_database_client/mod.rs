@@ -136,6 +136,13 @@
 //!     include_ancillary: true,
 //!     ..DownloadUnpackOptions::default()
 //! };
+//! let verified_digests = client
+//!     .cardano_database_v2()
+//!     .download_and_verify_digests(
+//!         &certificate,
+//!         &cardano_database_snapshot)
+//!     .await?;
+//!
 //! client
 //!     .cardano_database_v2()
 //!     .download_unpack(
@@ -144,13 +151,6 @@
 //!         &target_directory,
 //!         download_unpack_options,
 //!     )
-//!     .await?;
-//!
-//! let verified_digests = client
-//!     .cardano_database_v2()
-//!     .download_and_verify_digests(
-//!         &certificate,
-//!         &cardano_database_snapshot)
 //!     .await?;
 //!
 //! let allow_missing_immutables_files = false;
@@ -194,6 +194,12 @@ cfg_fs! {
         CardanoDatabaseDigestsError, CardanoDatabaseVerificationError, ImmutableVerificationResult,
     };
     pub use proving::VerifiedDigests;
+
+    pub use mithril_cardano_node_internal_database::{
+        IMMUTABLE_DIR, LEDGER_DIR, immutable_trio_names,
+    };
+
+    pub use crate::utils::{CLEAN_FILE_NAME, PROTOCOL_MAGIC_ID_FILENAME};
 }
 
 cfg_fs_unstable! {

@@ -1,6 +1,6 @@
 use anyhow::{Context, anyhow};
 use chrono::Utc;
-use slog::{Logger, debug, warn};
+use slog::{Logger, debug};
 use std::path::{Path, PathBuf};
 
 use mithril_client::{
@@ -131,15 +131,9 @@ pub async fn verify_message_matches_certificate(
     if !certificate.match_message(message) {
         debug!(
             logger,
-            "Merkle root verification failed, removing unpacked files & directory."
+            "Merkle root verification failed, the files are kept in '{}'",
+            db_dir.display()
         );
-
-        if let Err(error) = std::fs::remove_dir_all(db_dir) {
-            warn!(
-                logger, "Error while removing unpacked files & directory";
-                "error" => error.to_string()
-            );
-        }
 
         return Err(anyhow!(
             "Certificate verification failed (cardano db snapshot hash = '{}').",
@@ -310,7 +304,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn verify_message_matches_certificate_should_remove_db_dir_if_messages_mismatch() {
+    async fn verify_message_matches_certificate_keeps_the_database_directory_if_messages_mismatch()
+    {
         let progress_printer = ProgressPrinter::new(ProgressOutputType::Tty, 1);
         let certificate = dummy_certificate();
         let mut message = ProtocolMessage::new();
@@ -325,7 +320,7 @@ mod tests {
         let cardano_db = CardanoDatabaseSnapshot::dummy();
         let db_dir = TempDir::create(
             "client-cli",
-            "verify_message_matches_certificate_should_remove_db_dir_if_messages_mismatch",
+            "verify_message_matches_certificate_keeps_the_database_directory_if_messages_mismatch",
         );
 
         let result = verify_message_matches_certificate(
@@ -340,10 +335,7 @@ mod tests {
         .await;
 
         assert!(result.is_err());
-        assert!(
-            !db_dir.exists(),
-            "The db directory should have been removed but it still exists"
-        );
+        assert!(db_dir.exists());
     }
 
     #[test]
