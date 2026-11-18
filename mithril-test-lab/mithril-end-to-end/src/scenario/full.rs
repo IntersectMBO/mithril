@@ -541,6 +541,12 @@ impl FullScenario {
                 )
                 .await?;
             if aggregator.is_leader() {
+                if infrastructure.use_leios() {
+                    self.toolkit.check.cardano_database.leios_closures_are_restored(
+                        &client,
+                        infrastructure.cardano_node_version(),
+                    )?;
+                }
                 self.toolkit
                     .check
                     .cardano_database
