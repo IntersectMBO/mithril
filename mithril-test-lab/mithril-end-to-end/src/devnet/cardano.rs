@@ -68,11 +68,59 @@ pub struct DevnetBootstrapArgs {
     pub number_of_full_nodes: u8,
     pub cardano_slot_length: f64,
     pub cardano_epoch_length: f64,
+    pub cardano_active_slots_coeff: f64,
     pub cardano_node_version: semver::Version,
     pub dmq_node_version: Option<String>,
     pub cardano_hard_fork_latest_era_at_epoch: u16,
     pub skip_cardano_bin_download: bool,
     pub cardano_binary_url: Option<String>,
+    pub leios: Option<LeiosDevnetArgs>,
+}
+
+/// Settings of the Leios mode of the devnet
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeiosDevnetArgs {
+    /// Duration of the transaction load (in s, the default of the devnet scripts if not set)
+    pub leios_load_duration: Option<u32>,
+
+    /// Rate of the transaction load (in transactions per second)
+    pub leios_load_tps: u32,
+
+    /// Length of the announcement period (in ms, the default of the devnet scripts if not set)
+    pub leios_announcement_period_ms: Option<u32>,
+
+    /// Length of the vote period (in ms, the default of the devnet scripts if not set)
+    pub leios_vote_period_ms: Option<u32>,
+
+    /// Length of the diffusion period (in ms, the default of the devnet scripts if not set)
+    pub leios_diffusion_period_ms: Option<u32>,
+}
+
+impl LeiosDevnetArgs {
+    /// Environment variables running the devnet scripts in Leios mode
+    pub fn environment_variables(&self) -> Vec<(&'static str, String)> {
+        let optional_variables = [
+            ("LOAD_DURATION", self.leios_load_duration),
+            (
+                "LEIOS_ANNOUNCEMENT_PERIOD_MS",
+                self.leios_announcement_period_ms,
+            ),
+            ("LEIOS_VOTE_PERIOD_MS", self.leios_vote_period_ms),
+            ("LEIOS_DIFFUSION_PERIOD_MS", self.leios_diffusion_period_ms),
+        ];
+
+        [
+            ("USE_LEIOS", "true".to_string()),
+            ("LOAD_TPS", self.leios_load_tps.to_string()),
+        ]
+        .into_iter()
+        .chain(
+            optional_variables
+                .into_iter()
+                .filter_map(|(name, value)| value.map(|value| (name, value.to_string()))),
+        )
+        .collect()
+    }
 }
 
 impl Devnet {
@@ -143,6 +191,10 @@ impl Devnet {
             bootstrap_args.cardano_epoch_length.to_string(),
         );
         bootstrap_command.env(
+            "ACTIVE_SLOTS_COEFF",
+            bootstrap_args.cardano_active_slots_coeff.to_string(),
+        );
+        bootstrap_command.env(
             "CARDANO_NODE_VERSION",
             bootstrap_args.cardano_node_version.to_string(),
         );
@@ -159,6 +211,10 @@ impl Devnet {
 
         if let Some(cardano_binary_url) = &bootstrap_args.cardano_binary_url {
             bootstrap_command.env("CARDANO_BINARY_URL", cardano_binary_url);
+        }
+
+        if let Some(leios) = &bootstrap_args.leios {
+            bootstrap_command.envs(leios.environment_variables());
         }
 
         bootstrap_command
@@ -455,6 +511,28 @@ impl Devnet {
         }
     }
 
+    pub async fn generate_load(&self) -> StdResult<()> {
+        let run_script = "load-mithril.sh";
+        let run_script_path = self.artifacts_dir.join(run_script);
+        let mut run_command = self.build_command(&run_script_path)?;
+
+        info!("Starting the transaction load on the devnet"; "script" => &run_script_path.display());
+
+        let status = run_command
+            .spawn()
+            .with_context(|| "Failed to start the transaction load on the devnet")?
+            .wait_forwarding_output_to_slog_scope(run_script)
+            .await
+            .with_context(|| "Error while starting the transaction load on the devnet")?;
+        match status.code() {
+            Some(0) => Ok(()),
+            Some(code) => Err(anyhow!(RetryableDevnetError(format!(
+                "Transaction load exited with status code: {code}"
+            )))),
+            None => Err(anyhow!("Transaction load terminated by signal")),
+        }
+    }
+
     /// Path of the socket of the node started with [Devnet::start_restored_node].
     pub fn restored_node_socket_path(&self) -> PathBuf {
         self.artifacts_dir.join("node-restored/ipc/node.sock")
@@ -540,6 +618,47 @@ impl Devnet {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    fn leios_args() -> LeiosDevnetArgs {
+        LeiosDevnetArgs {
+            leios_load_duration: None,
+            leios_load_tps: 30,
+            leios_announcement_period_ms: None,
+            leios_vote_period_ms: None,
+            leios_diffusion_period_ms: None,
+        }
+    }
+
+    #[test]
+    fn leios_environment_variables_hold_only_the_mode_and_the_load_rate_without_optional_setting() {
+        assert_eq!(
+            leios_args().environment_variables(),
+            vec![("USE_LEIOS", "true".to_string()), ("LOAD_TPS", "30".to_string()),]
+        );
+    }
+
+    #[test]
+    fn leios_environment_variables_hold_every_optional_setting_that_is_set() {
+        let args = LeiosDevnetArgs {
+            leios_load_duration: Some(60),
+            leios_load_tps: 10,
+            leios_announcement_period_ms: Some(50),
+            leios_vote_period_ms: Some(100),
+            leios_diffusion_period_ms: Some(150),
+        };
+
+        assert_eq!(
+            args.environment_variables(),
+            vec![
+                ("USE_LEIOS", "true".to_string()),
+                ("LOAD_TPS", "10".to_string()),
+                ("LOAD_DURATION", "60".to_string()),
+                ("LEIOS_ANNOUNCEMENT_PERIOD_MS", "50".to_string()),
+                ("LEIOS_VOTE_PERIOD_MS", "100".to_string()),
+                ("LEIOS_DIFFUSION_PERIOD_MS", "150".to_string()),
+            ]
+        );
+    }
 
     #[test]
     fn runs_dijkstra_from_cardano_node_11_2_0_whatever_the_pre_release_suffix() {
