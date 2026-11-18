@@ -92,6 +92,8 @@ This repository consists of the following parts:
 
   - [**Mithril cardano-node-internal-database**](./internal/cardano-node/mithril-cardano-node-internal-database): mechanisms to read the files of a **Cardano node** internal database and compute digests from them, used by **Mithril network** nodes and client library.
 
+  - [**Mithril cardano-node-leios**](./internal/cardano-node/mithril-cardano-node-leios): mechanisms to snapshot the **Leios database** of a Cardano node, used by the **Mithril aggregator**.
+
   - [**Mithril circuit key registry**](./internal/mithril-circuit-key-registry): the **registry** of the circuit verification keys trusted for **SNARK certificates**, used by **Mithril network** nodes and client library.
 
   - [**Mithril cli helper**](./internal/mithril-cli-helper): **CLI** tools for **Mithril** binaries.
