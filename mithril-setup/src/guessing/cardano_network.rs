@@ -2,7 +2,7 @@
 
 /// A Cardano network, named like the Mithril signer expects it (see `CardanoNetwork` in
 /// `mithril-common`)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CardanoNetwork {
     /// The Cardano mainnet
     Mainnet,

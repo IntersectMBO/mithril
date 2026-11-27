@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{Context, anyhow};
 use serde::Deserialize;
 
-use crate::guessing::CardanoNetwork;
+use crate::guessing::{CardanoNetwork, MithrilEnvironment};
 
 /// `networks.json` and the readers configuration, embedded by the build script
 mod embedded {
@@ -19,7 +19,7 @@ mod embedded {
 /// The Mithril networks, grouped by the Cardano network they run on
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MithrilNetworks {
-    networks: BTreeMap<String, Vec<MithrilNetwork>>,
+    networks: BTreeMap<CardanoNetwork, Vec<MithrilNetwork>>,
 }
 
 /// A Mithril network, ie: `release-mainnet`
@@ -27,6 +27,9 @@ pub struct MithrilNetworks {
 pub struct MithrilNetwork {
     /// Name of the network, ie: `release-mainnet`
     pub name: String,
+
+    /// Kind of environment of the network, identified by its name
+    pub environment: MithrilEnvironment,
 
     /// Endpoint of the first aggregator of the network
     pub aggregator_endpoint: Option<String>,
@@ -98,6 +101,9 @@ impl MithrilNetworks {
     /// Fails when the configuration of a reader declared by `networks.json` is not given, the
     /// Mithril networks would be incomplete otherwise. A configuration of a reader not declared
     /// by `networks.json` is ignored.
+    ///
+    /// Fails as well on an unknown Cardano network, so that a network added to `networks.json`
+    /// is not silently ignored.
     pub fn parse(
         networks_json: &str,
         readers_configuration: &HashMap<String, ReadersConfiguration>,
@@ -106,7 +112,9 @@ impl MithrilNetworks {
             .context("The Mithril networks file is not a valid JSON")?;
 
         let mut networks = BTreeMap::new();
-        for (cardano_network, entry) in entries {
+        for (cardano_network_name, entry) in entries {
+            let cardano_network = CardanoNetwork::from_name(&cardano_network_name)
+                .ok_or_else(|| anyhow!("Unknown Cardano network '{cardano_network_name}'"))?;
             let mithril_networks = entry
                 .mithril_networks
                 .into_iter()
@@ -117,7 +125,9 @@ impl MithrilNetworks {
                 })
                 .collect::<anyhow::Result<Vec<_>>>()
                 .with_context(|| {
-                    format!("Invalid Mithril networks for the '{cardano_network}' Cardano network")
+                    format!(
+                        "Invalid Mithril networks for the '{cardano_network_name}' Cardano network"
+                    )
                 })?;
             networks.insert(cardano_network, mithril_networks);
         }
@@ -127,10 +137,7 @@ impl MithrilNetworks {
 
     /// Mithril networks running on the given Cardano network, in the order of `networks.json`
     pub fn running_on(&self, network: CardanoNetwork) -> &[MithrilNetwork] {
-        self.networks
-            .get(network.name())
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+        self.networks.get(&network).map(Vec::as_slice).unwrap_or_default()
     }
 
     /// Mithril network with the given name running on the given Cardano network, or its first
@@ -197,6 +204,7 @@ impl MithrilNetworkEntry {
                 .with_context(|| format!("Invalid protocol configuration reader of '{name}'"))?;
 
         Ok(MithrilNetwork {
+            environment: MithrilEnvironment::from_mithril_network(&name),
             aggregator_endpoint: self
                 .aggregators
                 .into_iter()
@@ -316,6 +324,22 @@ mod tests {
         }
 
         #[test]
+        fn identifies_the_environment_of_each_mithril_network_from_its_name() {
+            let mithril_networks = mithril_networks();
+
+            let environments: Vec<MithrilEnvironment> = mithril_networks
+                .running_on(CardanoNetwork::Preview)
+                .iter()
+                .map(|network| network.environment)
+                .collect();
+
+            assert_eq!(
+                vec![MithrilEnvironment::PreRelease, MithrilEnvironment::Testing],
+                environments
+            );
+        }
+
+        #[test]
         fn reads_the_endpoint_of_the_first_aggregator() {
             let mithril_networks = mithril_networks();
 
@@ -368,6 +392,7 @@ mod tests {
             assert_eq!(
                 MithrilNetwork {
                     name: "ivc-snark-preview".to_string(),
+                    environment: MithrilEnvironment::Testing,
                     aggregator_endpoint: Some(
                         "https://aggregator.ivc-snark-preview.example.com/aggregator".to_string()
                     ),
@@ -442,6 +467,16 @@ mod tests {
         #[test]
         fn fails_when_no_readers_configuration_is_given_for_a_network_declaring_readers() {
             let result = MithrilNetworks::parse(NETWORKS_JSON, &HashMap::new());
+
+            assert!(result.is_err(), "Expected Err, got {result:?}");
+        }
+
+        #[test]
+        fn fails_on_an_unknown_cardano_network() {
+            let result = MithrilNetworks::parse(
+                r#"{ "sanchonet": { "mithril-networks": [ { "testing-sanchonet": {} } ] } }"#,
+                &HashMap::new(),
+            );
 
             assert!(result.is_err(), "Expected Err, got {result:?}");
         }
