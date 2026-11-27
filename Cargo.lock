@@ -1261,8 +1261,8 @@ dependencies = [
  "compression-core",
  "flate2",
  "memchr",
- "zstd 0.14.5",
- "zstd-safe 8.4.0",
+ "zstd",
+ "zstd-safe",
 ]
 
 [[package]]
@@ -4979,7 +4979,7 @@ dependencies = [
  "tokio",
  "tower-http 0.7.1",
  "uuid",
- "zstd 0.14.5",
+ "zstd",
 ]
 
 [[package]]
@@ -5185,7 +5185,7 @@ dependencies = [
  "slog-async",
  "slog-term",
  "tar",
- "zstd 0.13.3",
+ "zstd",
 ]
 
 [[package]]
@@ -10102,7 +10102,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "zeroize",
  "zopfli",
- "zstd 0.14.5",
+ "zstd",
 ]
 
 [[package]]
@@ -10131,29 +10131,11 @@ dependencies = [
 
 [[package]]
 name = "zstd"
-version = "0.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e91ee311a569c327171651566e07972200e76fcfe2242a4fa446149a3881c08a"
-dependencies = [
- "zstd-safe 7.4.2",
-]
-
-[[package]]
-name = "zstd"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
 dependencies = [
- "zstd-safe 8.4.0",
-]
-
-[[package]]
-name = "zstd-safe"
-version = "7.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
-dependencies = [
- "zstd-sys",
+ "zstd-safe",
 ]
 
 [[package]]
