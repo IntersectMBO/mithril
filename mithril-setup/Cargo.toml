@@ -9,6 +9,9 @@ documentation = { workspace = true }
 homepage = { workspace = true }
 license = { workspace = true }
 repository = { workspace = true }
+# The build script embeds files outside the crate (`networks.json`, `mithril-infra/configuration`),
+# so the packaged crate can not be built
+publish = false
 
 [dependencies]
 anyhow = { workspace = true }
