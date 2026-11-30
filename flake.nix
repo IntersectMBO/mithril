@@ -178,10 +178,10 @@
             PROFILE_DIR="$TARGET_DIR/release"
           fi
 
-          rm "$PROFILE_DIR/deps/"*@(${localLibs})*
-          rm -r "$PROFILE_DIR/"*@(${localLibs})*
-          rm -r "$PROFILE_DIR/build/"*@(${localLibs})*
-          rm -r "$PROFILE_DIR/.fingerprint/"*@(${localLibs})*
+          rm -rf "$PROFILE_DIR/deps/"*@(${localLibs})*
+          rm -rf "$PROFILE_DIR/"*@(${localLibs})*
+          rm -rf "$PROFILE_DIR/build/"*@(${localLibs})*
+          rm -rf "$PROFILE_DIR/.fingerprint/"*@(${localLibs})*
         '';
 
         buildDeps = craneLibFor: commonArgs: cargoToml: cargoArtifacts:
