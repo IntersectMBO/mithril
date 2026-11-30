@@ -21,6 +21,9 @@ As a minor extension, we have adopted a slightly different versioning convention
   - The block producers of the signers run in Praos mode and trust their relay, so that they sync from an empty database.
   - The test stake pools are registered with a BLS key in the Dijkstra era.
 
+- New `dev-musashinet` Mithril network in the infrastructure, on the Cardano Musashinet Leios test network with Cardano node `rc-2026w46`:
+  - The block producers of the signers run with their BLS key.
+
 - Support for stable certificate chain cache in the client library, CLI and WASM, which no longer requires the `unstable` feature of the library, the `--unstable` flag of the CLI or the `unstable` option of the WASM client.
 
 - **DEPRECATED** in Mithril client CLI:
