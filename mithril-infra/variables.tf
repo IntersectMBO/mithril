@@ -373,6 +373,7 @@ variable "mithril_aggregator_auth_password" {
 variable "mithril_aggregator_blockfrost_parameters" {
   type        = string
   description = "Optional parameters to connect to the Blockfrost API. Used to fetch the ticker and name of the registered stake pools."
+  sensitive   = true
   default     = ""
 }
 

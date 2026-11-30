@@ -33,7 +33,7 @@ resource "null_resource" "mithril_aggregator" {
     mithril_aggregator_cardano_blocks_transactions_database_connection_pool_size = var.mithril_aggregator_cardano_blocks_transactions_database_connection_pool_size,
     mithril_aggregator_cardano_transactions_prover_cache_pool_size               = var.mithril_aggregator_cardano_transactions_prover_cache_pool_size,
     mithril_aggregator_cardano_transactions_database_connection_pool_size        = var.mithril_aggregator_cardano_transactions_database_connection_pool_size,
-    mithril_aggregator_blockfrost_parameters                                     = var.mithril_aggregator_blockfrost_parameters,
+    mithril_aggregator_blockfrost_parameters                                     = sha256(var.mithril_aggregator_blockfrost_parameters),
     mithril_p2p_dmq_dense_topology                                               = var.mithril_p2p_dmq_dense_topology,
     mithril_ipfs_enabled                                                         = var.mithril_ipfs_enabled,
     mithril_ipfs_ipns_signing_key                                                = sha256(var.mithril_ipfs_ipns_signing_key),
