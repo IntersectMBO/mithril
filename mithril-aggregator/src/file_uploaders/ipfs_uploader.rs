@@ -134,6 +134,15 @@ impl IpfsUploader {
     ///
     /// Note: the content is not deleted, it stays available until garbage collected by the node.
     pub async fn discard_file(&self, filepath: &Path) -> StdResult<()> {
+        retry(
+            || async { self.discard_file_once(filepath).await },
+            self.retry_policy(),
+            format!(" Discarded file path: {}", filepath.display()),
+        )
+        .await
+    }
+
+    async fn discard_file_once(&self, filepath: &Path) -> StdResult<()> {
         let Some(cid) = self
             .rpc_client
             .file_exists(&self.ipfs_dir_path, filepath)
@@ -148,6 +157,9 @@ impl IpfsUploader {
             return Ok(());
         };
 
+        // Unpin before removing: the CID is only known through the MFS entry, so removing it
+        // first would leave the content pinned forever if the unpin failed.
+        // In this order a failed step can be retried, as unpinning a non-pinned CID succeeds.
         self.rpc_client
             .unpin(&cid)
             .await
@@ -939,6 +951,37 @@ mod tests {
                 .discard_file(Path::new("/a/00001.tar.zst"))
                 .await
                 .unwrap_err();
+        }
+
+        #[tokio::test]
+        async fn retries_the_whole_discard_when_a_step_fails() {
+            let mut uploader = IpfsUploader::new_for_test(MFS_DIR, |mock| {
+                let mut seq = Sequence::new();
+                mock.expect_file_exists()
+                    .returning(|_, _| Ok(Some("file_cid".to_string())))
+                    .once()
+                    .in_sequence(&mut seq);
+                mock.expect_unpin().returning(|_| Ok(())).once().in_sequence(&mut seq);
+                mock.expect_remove_file()
+                    .returning(|_, _| Err(anyhow!("rm failure")))
+                    .once()
+                    .in_sequence(&mut seq);
+                mock.expect_file_exists()
+                    .returning(|_, _| Ok(Some("file_cid".to_string())))
+                    .once()
+                    .in_sequence(&mut seq);
+                mock.expect_unpin().returning(|_| Ok(())).once().in_sequence(&mut seq);
+                mock.expect_remove_file()
+                    .returning(|_, _| Ok(()))
+                    .once()
+                    .in_sequence(&mut seq);
+            });
+            uploader.retry_policy = FileUploadRetryPolicy {
+                attempts: 2,
+                delay_between_attempts: Duration::from_millis(5),
+            };
+
+            uploader.discard_file(Path::new("/a/00001.tar.zst")).await.unwrap();
         }
     }
 
