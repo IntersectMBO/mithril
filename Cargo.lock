@@ -4714,7 +4714,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-aggregator"
-version = "0.11.3"
+version = "0.11.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5132,7 +5132,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-end-to-end"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5159,7 +5159,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-era"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5167,6 +5167,9 @@ dependencies = [
  "mithril-common",
  "serde",
  "serde_json",
+ "slog",
+ "slog-async",
+ "slog-term",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -5339,7 +5342,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-signer"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "anyhow",
  "async-trait",
