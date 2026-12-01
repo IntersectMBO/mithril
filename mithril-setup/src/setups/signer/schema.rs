@@ -9,9 +9,6 @@ use crate::schema::{FieldSpec, Presence};
 /// Key of the Cardano node socket path
 pub const CARDANO_NODE_SOCKET_PATH: &str = "cardano_node_socket_path";
 
-/// Key of the Cardano CLI path
-pub const CARDANO_CLI_PATH: &str = "cardano_cli_path";
-
 /// Key of the Cardano node database directory
 pub const DB_DIRECTORY: &str = "db_directory";
 
@@ -92,14 +89,6 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Path of the IPC socket of the Cardano node",
             presence: Presence::Required,
             rules: path_rules(),
-        },
-        FieldSpec {
-            key: CARDANO_CLI_PATH,
-            label: "Cardano CLI path",
-            description: "Path of the cardano-cli executable, or its name if it is in the PATH",
-            presence: Presence::Required,
-            // Not required to be absolute, the signer accepts a command name like cardano-cli
-            rules: vec![valid_path(), no_whitespace()],
         },
         FieldSpec {
             key: DB_DIRECTORY,
@@ -229,7 +218,6 @@ mod tests {
         let mut store = Store::default();
         for (key, value) in [
             (CARDANO_NODE_SOCKET_PATH, "/ipc/node.socket"),
-            (CARDANO_CLI_PATH, "/usr/local/bin/cardano-cli"),
             (DB_DIRECTORY, "/cardano/db"),
             (NETWORK, "preview"),
             (KES_SECRET_KEY_PATH, "/cardano/keys/kes.skey"),
@@ -276,14 +264,6 @@ mod tests {
                 "{adapter_type}"
             );
         }
-    }
-
-    #[test]
-    fn accepts_a_cardano_cli_command_name_instead_of_a_path() {
-        let mut store = valid_store();
-        store.set(CARDANO_CLI_PATH, "cardano-cli", Origin::User);
-
-        assert_eq!(Ok(()), check_store(&signer_schema(), &store));
     }
 
     #[test]

@@ -48,7 +48,6 @@ impl EffectHandler for SignerEffectHandler {
     async fn discover(&self) -> Result<Store, String> {
         // Hardcoded values until the real discovery is used, the operational certificate is left
         // unset to show a missing value
-        // The Cardano CLI path is neither discovered nor guessed, the user enters it
         let mut store = Store::default();
         for (key, value) in [
             (CARDANO_NODE_SOCKET_PATH, "/ipc/node.socket"),
@@ -138,7 +137,7 @@ impl SignerEffectHandler {
 
 #[cfg(test)]
 mod tests {
-    use crate::setups::signer::{CARDANO_CLI_PATH, OPERATIONAL_CERTIFICATE_PATH};
+    use crate::setups::signer::OPERATIONAL_CERTIFICATE_PATH;
 
     use super::*;
 
@@ -149,17 +148,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn discover_and_guess_set_all_the_required_values_but_the_cli_and_the_certificate() {
+    async fn discover_and_guess_set_all_the_required_values_but_the_certificate() {
         let store = discovered_and_guessed_store().await;
 
         assert_eq!(
-            Err(vec![
-                FieldError::new(CARDANO_CLI_PATH, "Cardano CLI path is required"),
-                FieldError::new(
-                    OPERATIONAL_CERTIFICATE_PATH,
-                    "Operational certificate path is required"
-                ),
-            ]),
+            Err(vec![FieldError::new(
+                OPERATIONAL_CERTIFICATE_PATH,
+                "Operational certificate path is required"
+            )]),
             check_store(&signer_schema(), &store)
         );
     }
@@ -176,7 +172,6 @@ mod tests {
     #[tokio::test]
     async fn validate_accepts_the_discovered_and_guessed_store_once_completed() {
         let mut store = discovered_and_guessed_store().await;
-        store.set(CARDANO_CLI_PATH, "cardano-cli", Origin::User);
         store.set(
             OPERATIONAL_CERTIFICATE_PATH,
             "/cardano/keys/node.cert",
