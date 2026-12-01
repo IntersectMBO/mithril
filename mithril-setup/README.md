@@ -63,10 +63,6 @@ When some values are in error, a popup lists them instead of going to the next s
 ### Result screen
 
 When the values are valid, the setup script is generated and the result screen shows the command to run to finish the setup.
+`Exit` (`Enter`, `Esc` or `Ctrl+C`) closes the screen and prints the command in the terminal.
 
-- `Exit` closes the screen and prints the command in the terminal.
-- `Back` goes back to the review with the confirmed values, `Continue` then generates the script again.
-- `←`/`→` choose a button, `Enter` presses it, `Esc` or `Ctrl+C` exits.
-
-When the script can't be generated, the screen shows the error instead.
-`Back` goes back to the review, and `Exit` ends the command with the error.
+When the script can't be generated, the command ends with the error.

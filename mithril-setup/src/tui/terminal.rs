@@ -10,13 +10,13 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 
-use crate::runner::{ResultOutcome, ReviewOutcome};
+use crate::runner::ReviewOutcome;
 use crate::schema::{FieldError, FieldSpec};
 use crate::store::Store;
 use crate::tui::review::keys::{mouse_to_action, paste_to_action, to_action};
 use crate::tui::review::model::ReviewModel;
 use crate::tui::review::view::render;
-use crate::tui::setup_result::model::{ResultModel, SetupResult};
+use crate::tui::setup_result::model::{Action as ResultAction, SetupResult};
 use crate::tui::setup_result::{keys as result_keys, view as result_view};
 
 /// Let the user review the store values described by the specs in a table (blocking)
@@ -54,38 +54,31 @@ fn run_review(terminal: &mut DefaultTerminal, mut model: ReviewModel) -> io::Res
     }
 }
 
-/// Show the result of the setup, a success or a failure, until the user exits or goes back
-/// (blocking)
+/// Show the result of the setup until the user exits, then print it in the terminal (blocking)
 ///
-/// On exit a success is also printed in the terminal.
 /// The mouse is not captured, so the command can be selected to be copied.
-pub fn show_result(setup_result: SetupResult) -> io::Result<ResultOutcome> {
+pub fn show_result(setup_result: SetupResult) -> io::Result<()> {
     let mut terminal = ratatui::try_init()?;
-    let outcome = run_result(&mut terminal, ResultModel::new(setup_result.clone()));
+    let result = run_result(&mut terminal, &setup_result);
     ratatui::restore();
-    let outcome = outcome?;
+    result?;
 
-    if outcome == ResultOutcome::Exit
-        && let Some(text) = setup_result.text_printed_on_exit()
-    {
-        // The screen is cleared on exit: the printed result stays in the terminal
-        println!("{text}");
-    }
+    // The screen is cleared on exit: the printed result stays in the terminal
+    println!("{}", setup_result.text_printed_on_exit());
 
-    Ok(outcome)
+    Ok(())
 }
 
-fn run_result(terminal: &mut DefaultTerminal, mut model: ResultModel) -> io::Result<ResultOutcome> {
+fn run_result(terminal: &mut DefaultTerminal, setup_result: &SetupResult) -> io::Result<()> {
     loop {
-        terminal.draw(|frame| result_view::render(&model, frame))?;
+        terminal.draw(|frame| result_view::render(setup_result, frame))?;
 
         // Only key presses: some platforms (e.g. Windows) also send key releases
         if let Event::Key(key) = event::read()?
             && key.kind == KeyEventKind::Press
-            && let Some(action) = result_keys::to_action(key, model.focused())
-            && let Some(outcome) = model.update(action)
+            && result_keys::to_action(key) == Some(ResultAction::Exit)
         {
-            return Ok(outcome);
+            return Ok(());
         }
     }
 }

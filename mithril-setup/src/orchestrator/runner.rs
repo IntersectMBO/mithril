@@ -16,16 +16,6 @@ pub enum ReviewOutcome {
     Aborted,
 }
 
-/// Outcome of the result or failure display
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResultOutcome {
-    /// The user closed the result or the failure, ending the flow
-    Exit,
-
-    /// The user went back to the review of the store
-    Back,
-}
-
 /// Outcome of a run that did not fail
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunOutcome {
@@ -55,13 +45,9 @@ pub trait EffectHandler: Send + Sync {
     /// Save the store to the desired output
     async fn export_to_artifact(&self, store: Store) -> Result<(), String>;
 
-    /// Show the result of the setup, returns whether the user exits or goes back to the review,
-    /// or the reason of the result display failure
-    async fn show_result(&self) -> Result<ResultOutcome, String>;
-
-    /// Show why the store could not be saved, returns whether the user exits or goes back to the
-    /// review, or the reason of the failure display failure
-    async fn show_failure(&self, reason: String) -> Result<ResultOutcome, String>;
+    /// Show the result of the setup until the user closes it, or the reason of the result display
+    /// failure
+    async fn show_result(&self) -> Result<(), String>;
 }
 
 /// Run the state machine until a final state, executing effects with the given handler
@@ -94,16 +80,7 @@ async fn execute(handler: &dyn EffectHandler, effect: Effect) -> Event {
         },
         Effect::Validate(store) => Event::Validated(handler.validate(store).await),
         Effect::Save(store) => Event::Saved(handler.export_to_artifact(store).await),
-        Effect::ShowResult => match handler.show_result().await {
-            Ok(ResultOutcome::Exit) => Event::ResultShown(Ok(())),
-            Ok(ResultOutcome::Back) => Event::WentBack,
-            Err(reason) => Event::ResultShown(Err(reason)),
-        },
-        Effect::ShowFailure(reason) => match handler.show_failure(reason).await {
-            Ok(ResultOutcome::Exit) => Event::ResultShown(Ok(())),
-            Ok(ResultOutcome::Back) => Event::WentBack,
-            Err(reason) => Event::ResultShown(Err(reason)),
-        },
+        Effect::ShowResult => Event::ResultShown(handler.show_result().await),
     }
 }
 
@@ -112,8 +89,6 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    use crate::store::Origin;
-
     use super::*;
 
     struct FakeHandler {
@@ -121,12 +96,8 @@ mod tests {
         validate_results: Mutex<VecDeque<Result<(), Vec<FieldError>>>>,
         review_aborts: bool,
         review_failure: Option<String>,
-        received_review_stores: Mutex<Vec<Store>>,
         received_review_errors: Mutex<Vec<Vec<FieldError>>>,
-        save_results: Mutex<VecDeque<Result<(), String>>>,
-        /// Outcomes of the result and failure screens, in the order they are shown
-        result_outcomes: Mutex<VecDeque<Result<ResultOutcome, String>>>,
-        received_failure_reasons: Mutex<Vec<String>>,
+        show_result_failure: Option<String>,
     }
 
     impl FakeHandler {
@@ -136,11 +107,8 @@ mod tests {
                 validate_results: Mutex::new(VecDeque::new()),
                 review_aborts: false,
                 review_failure: None,
-                received_review_stores: Mutex::new(vec![]),
                 received_review_errors: Mutex::new(vec![]),
-                save_results: Mutex::new(VecDeque::new()),
-                result_outcomes: Mutex::new(VecDeque::new()),
-                received_failure_reasons: Mutex::new(vec![]),
+                show_result_failure: None,
             }
         }
     }
@@ -160,17 +128,13 @@ mod tests {
             store: Store,
             errors: Vec<FieldError>,
         ) -> Result<ReviewOutcome, String> {
-            self.received_review_stores.lock().unwrap().push(store.clone());
             self.received_review_errors.lock().unwrap().push(errors);
             if let Some(reason) = &self.review_failure {
                 Err(reason.clone())
             } else if self.review_aborts {
                 Ok(ReviewOutcome::Aborted)
             } else {
-                // The user edits a value before confirming
-                let mut confirmed_store = store;
-                confirmed_store.set("edited", "by the user", Origin::User);
-                Ok(ReviewOutcome::Confirmed(confirmed_store))
+                Ok(ReviewOutcome::Confirmed(store))
             }
         }
 
@@ -179,26 +143,14 @@ mod tests {
         }
 
         async fn export_to_artifact(&self, _store: Store) -> Result<(), String> {
-            self.save_results.lock().unwrap().pop_front().unwrap_or(Ok(()))
+            Ok(())
         }
 
-        async fn show_result(&self) -> Result<ResultOutcome, String> {
-            self.next_result_outcome()
-        }
-
-        async fn show_failure(&self, reason: String) -> Result<ResultOutcome, String> {
-            self.received_failure_reasons.lock().unwrap().push(reason);
-            self.next_result_outcome()
-        }
-    }
-
-    impl FakeHandler {
-        fn next_result_outcome(&self) -> Result<ResultOutcome, String> {
-            self.result_outcomes
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or(Ok(ResultOutcome::Exit))
+        async fn show_result(&self) -> Result<(), String> {
+            match &self.show_result_failure {
+                Some(reason) => Err(reason.clone()),
+                None => Ok(()),
+            }
         }
     }
 
@@ -265,59 +217,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_reviews_the_confirmed_store_again_when_the_user_goes_back_from_the_result() {
-        // Back from the result screen after a save, and from the failure screen after a failed one
-        for save_result in [Ok(()), Err("disk full".to_string())] {
-            let handler = FakeHandler {
-                save_results: Mutex::new(VecDeque::from([save_result.clone()])),
-                result_outcomes: Mutex::new(VecDeque::from([Ok(ResultOutcome::Back)])),
-                ..FakeHandler::succeeding()
-            };
-
-            let result = run(&handler).await;
-
-            assert_eq!(Ok(RunOutcome::Completed), result, "{save_result:?}");
-            let received_stores = handler.received_review_stores.lock().unwrap();
-            assert_eq!(2, received_stores.len(), "{save_result:?}");
-            assert_eq!(None, received_stores[0].get("edited"), "{save_result:?}");
-            assert_eq!(
-                Some("by the user"),
-                received_stores[1].get("edited").map(|entry| entry.value.as_str()),
-                "{save_result:?}"
-            );
-            assert_eq!(
-                vec![Vec::<FieldError>::new(), vec![]],
-                *handler.received_review_errors.lock().unwrap(),
-                "{save_result:?}"
-            );
-        }
-    }
-
-    #[tokio::test]
     async fn run_returns_failure_reason_when_the_result_display_fails() {
         let handler = FakeHandler {
-            result_outcomes: Mutex::new(VecDeque::from([Err("no terminal".to_string())])),
+            show_result_failure: Some("no terminal".to_string()),
             ..FakeHandler::succeeding()
         };
 
         let result = run(&handler).await;
 
         assert_eq!(Err("no terminal".to_string()), result);
-    }
-
-    #[tokio::test]
-    async fn run_returns_the_save_failure_reason_when_the_user_exits_the_failure() {
-        let handler = FakeHandler {
-            save_results: Mutex::new(VecDeque::from([Err("disk full".to_string())])),
-            ..FakeHandler::succeeding()
-        };
-
-        let result = run(&handler).await;
-
-        assert_eq!(Err("disk full".to_string()), result);
-        assert_eq!(
-            vec!["disk full".to_string()],
-            *handler.received_failure_reasons.lock().unwrap()
-        );
     }
 }
