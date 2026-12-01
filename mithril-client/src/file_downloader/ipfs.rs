@@ -21,7 +21,16 @@ use crate::utils::url;
 use super::streaming::{self, DownloadedStream};
 use super::{FileDownloader, FileDownloaderUri, interface::DownloadEvent};
 
-const EXISTENCE_CHECK_DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Timeout of each successive attempt of the existence check, retried only when it times out.
+///
+/// The first attempts are short as each one warms up the Kubo node (fetched blocks, connected
+/// providers) for the next.
+const EXISTENCE_CHECK_DEFAULT_TIMEOUTS: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(15),
+];
 const KUBO_RPC_API_CHECK_DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum time to wait for the next chunk of a Kubo RPC response
 const KUBO_RPC_API_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -38,7 +47,7 @@ pub struct IpfsFileDownloader {
     /// Base URL of the Kubo node's RPC API, e.g. `http://127.0.0.1:5001/`.
     rpc_base_url: Url,
     feedback_sender: FeedbackSender,
-    existence_check_timeout: Duration,
+    existence_check_timeouts: Vec<Duration>,
     /// Timeout of the check that the RPC base URL answers as a Kubo RPC API.
     kubo_rpc_api_check_timeout: Duration,
     logger: Logger,
@@ -111,15 +120,15 @@ impl IpfsFileDownloader {
             http_client,
             rpc_base_url: url::enforce_trailing_slash(rpc_base_url),
             feedback_sender,
-            existence_check_timeout: EXISTENCE_CHECK_DEFAULT_TIMEOUT,
+            existence_check_timeouts: EXISTENCE_CHECK_DEFAULT_TIMEOUTS.to_vec(),
             kubo_rpc_api_check_timeout: KUBO_RPC_API_CHECK_DEFAULT_TIMEOUT,
             logger,
         })
     }
 
     #[cfg(test)]
-    pub(crate) fn with_existence_check_timeout(mut self, timeout: Duration) -> Self {
-        self.existence_check_timeout = timeout;
+    pub(crate) fn with_existence_check_timeouts(mut self, timeouts: Vec<Duration>) -> Self {
+        self.existence_check_timeouts = timeouts;
         self
     }
 
@@ -137,21 +146,34 @@ impl IpfsFileDownloader {
 
     /// POST to a Kubo RPC `route` with the given IPFS path (`ipfs://<directory-CID>/<filename>`) as
     /// its `arg` query parameter.
+    ///
+    /// The POST is attempted with each of the `timeouts` in turn, the next attempt being made only
+    /// if the previous one timed out. Without `timeouts`, a single attempt is made without timeout.
     async fn post(
         &self,
         route: &str,
         ipfs_path: &str,
-        timeout: Option<Duration>,
+        timeouts: &[Duration],
     ) -> StdResult<Response> {
         let endpoint = self.endpoint(route)?;
-        debug!(self.logger, "POST Kubo RPC"; "route" => route, "ipfs_path" => ipfs_path);
-        let mut response_builder = self.http_client.post(endpoint).query(&[("arg", ipfs_path)]);
+        let mut timeouts = timeouts.iter();
+        let response = loop {
+            debug!(self.logger, "POST Kubo RPC"; "route" => route, "ipfs_path" => ipfs_path);
+            let mut response_builder =
+                self.http_client.post(endpoint.clone()).query(&[("arg", ipfs_path)]);
+            if let Some(timeout) = timeouts.next() {
+                response_builder = response_builder.timeout(*timeout);
+            }
 
-        if let Some(timeout) = timeout {
-            response_builder = response_builder.timeout(timeout);
-        }
+            match response_builder.send().await {
+                Err(err) if err.is_timeout() && timeouts.len() > 0 => {
+                    debug!(self.logger, "Kubo RPC timed out, retrying"; "route" => route, "ipfs_path" => ipfs_path);
+                }
+                result => break result,
+            }
+        };
 
-        let response = response_builder.send().await.map_err(|err| {
+        let response = response.map_err(|err| {
             if err.is_connect() || err.is_timeout() {
                 anyhow!(FileDownloaderUnreachable {
                     source: "IPFS",
@@ -245,7 +267,7 @@ impl IpfsFileDownloader {
             .post(
                 "api/v0/files/stat",
                 ipfs_path,
-                Some(self.existence_check_timeout),
+                &self.existence_check_timeouts,
             )
             .await?;
         let stat: FilesStatResponse = response
@@ -262,7 +284,7 @@ impl IpfsFileDownloader {
     /// header to rely on) and acts as the existence check.
     async fn open_stream(&self, ipfs_path: &str) -> StdResult<DownloadedStream> {
         let size = self.file_size(ipfs_path).await?;
-        let response = self.post("api/v0/cat", ipfs_path, None).await?;
+        let response = self.post("api/v0/cat", ipfs_path, &[]).await?;
         let stream = response
             .bytes_stream()
             .map(|item| item.map(|chunk| chunk.to_vec()).map_err(Into::into))
@@ -415,18 +437,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn files_stat_timeout_raise_unreachable_file_downloader_error() {
+    async fn files_stat_is_retried_with_the_next_timeout_when_it_times_out() {
+        let ipfs_path = "ipfs://QmRoiDvkuGRg4tjWabNp4Y5jxbUS8FFNFn9pDopqfbtfW2/00007.tar.zst";
+        let server = MockServer::start();
+        let files_stat_mock = server.mock(|when, then| {
+            when.method(POST)
+                .path("/api/v0/files/stat")
+                .query_param("arg", ipfs_path);
+            then.delay(Duration::from_millis(100))
+                .status(200)
+                .json_body(serde_json::json!({"Key": "bafkreidummy", "Size": 42}));
+        });
+        let ipfs_file_downloader = downloader(&server, FeedbackSender::new(&[]))
+            .with_existence_check_timeouts(vec![Duration::from_millis(10), Duration::from_secs(2)]);
+
+        let size = ipfs_file_downloader.file_size(ipfs_path).await.unwrap();
+
+        assert_eq!(42, size);
+        files_stat_mock.assert_calls(2);
+    }
+
+    #[tokio::test]
+    async fn files_stat_timeout_of_every_attempt_raise_unreachable_file_downloader_error() {
         let target_dir = temp_dir_create!();
         let ipfs_path = "ipfs://QmRoiDvkuGRg4tjWabNp4Y5jxbUS8FFNFn9pDopqfbtfW2/00007.tar.zst";
         let server = MockServer::start();
-        server.mock(|when, then| {
+        let files_stat_mock = server.mock(|when, then| {
             when.method(POST)
                 .path("/api/v0/files/stat")
                 .query_param("arg", ipfs_path);
             then.delay(Duration::from_millis(100));
         });
         let ipfs_file_downloader = downloader(&server, FeedbackSender::new(&[]))
-            .with_existence_check_timeout(Duration::from_millis(10));
+            .with_existence_check_timeouts(vec![
+                Duration::from_millis(10),
+                Duration::from_millis(20),
+            ]);
 
         let error = ipfs_file_downloader
             .download_unpack(
@@ -448,6 +494,7 @@ mod tests {
             }),
             error.downcast_ref::<FileDownloaderUnreachable>()
         );
+        files_stat_mock.assert_calls(2);
     }
 
     #[tokio::test]
@@ -593,7 +640,7 @@ mod tests {
             then.delay(Duration::from_millis(100)).body(b"Hello, world!");
         });
         let ipfs_file_downloader = downloader(&server, FeedbackSender::new(&[]))
-            .with_existence_check_timeout(Duration::from_millis(10));
+            .with_existence_check_timeouts(vec![Duration::from_millis(10)]);
 
         ipfs_file_downloader
             .download_unpack(
