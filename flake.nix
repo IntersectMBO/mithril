@@ -82,9 +82,15 @@
             lib.hasInfix "/mithril-stm/src/circuits/" path
             && lib.any (suffix: lib.hasSuffix suffix base) [".asset" ".vkey"];
           isTestDoubleAsset = lib.hasInfix "/src/test/double/assets/" path && lib.hasSuffix ".asset" base;
+          # Embedded by the build script of mithril-setup
+          isMithrilNetworks = base == "networks.json";
+          isReaderConfiguration =
+            lib.hasInfix "/mithril-infra/configuration/" path
+            && lib.any (suffix: lib.hasSuffix suffix base) [".addr" ".vkey"];
         in
           type == "directory" || matchesSuffix || isCargoFile || isCargoConfig || isOpenApiYaml
-                || isFakeAggregatorDefaultData || isTestsAsset || isGoldenVector || isCircuitKeyOrAsset || isTestDoubleAsset;
+                || isFakeAggregatorDefaultData || isTestsAsset || isGoldenVector || isCircuitKeyOrAsset || isTestDoubleAsset
+                || isMithrilNetworks || isReaderConfiguration;
 
         clean = root:
           lib.cleanSourceWith {
