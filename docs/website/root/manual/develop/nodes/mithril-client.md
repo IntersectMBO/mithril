@@ -635,6 +635,9 @@ The download through IPFS is currently **unstable**: it requires the `--unstable
 The `cardano-db download` command can download the immutable files of a Cardano database snapshot through [IPFS](https://ipfs.tech), when the aggregator advertises IPFS locations for them.
 The client fetches the files through the RPC API of a [Kubo](https://github.com/ipfs/kubo) node, and falls back to the other locations of the snapshot if an IPFS download fails.
 
+As the Kubo node may need some time to find a file on the IPFS network, the client retries with longer timeouts when the node is slow to answer.
+If the node cannot be reached, or still does not answer in time, IPFS is no longer used for the remaining files of the download, and a warning is displayed.
+
 The Kubo node can either be managed by the client, or be your own node.
 
 ### With a node managed by the client
