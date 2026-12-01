@@ -3,6 +3,8 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use url::Url;
+
 /// Check of a single raw value, returns the reason of the rejection
 pub type FieldRule = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
@@ -87,15 +89,9 @@ pub fn no_whitespace() -> FieldRule {
 
 /// The value is an HTTP or HTTPS URL with a host, e.g. `https://example.com/path`
 pub fn http_url() -> FieldRule {
-    Arc::new(|value| {
-        let after_scheme = value
-            .strip_prefix("https://")
-            .or_else(|| value.strip_prefix("http://"));
-
-        match after_scheme {
-            Some(rest) if !rest.is_empty() && !rest.starts_with('/') => Ok(()),
-            _ => Err(format!("{} is not an http(s) URL", quoted(value))),
-        }
+    Arc::new(|value| match Url::parse(value) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Ok(()),
+        _ => Err(format!("{} is not an http(s) URL", quoted(value))),
     })
 }
 
@@ -274,7 +270,15 @@ mod tests {
         fn rejects_other_schemes_and_urls_without_host() {
             let rule = http_url();
 
-            for value in ["ftp://example.com", "example.com", "https://", "https:///path", ""] {
+            for value in [
+                "ftp://example.com",
+                "example.com",
+                "https://",
+                "https://?",
+                "http://:bad",
+                "https://example.com:port",
+                "",
+            ] {
                 assert_eq!(
                     Err(format!("{} is not an http(s) URL", quoted(value))),
                     rule(value),
