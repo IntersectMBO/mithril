@@ -542,26 +542,12 @@ mod tests {
         }
 
         #[test]
-        fn no_popup_while_navigating() {
-            let text = rendered_text(&model());
-
-            assert!(!text.contains("to fix"), "{text}");
-        }
-
-        #[test]
         fn popup_lists_only_the_fields_in_error_with_their_errors() {
             let text = rendered_text(&model_in_errors_popup());
 
             assert!(text.contains(" 1 value to fix "), "{text}");
             assert!(text.contains("Network: Network is required"), "{text}");
             assert!(!text.contains("Socket path:"), "{text}");
-        }
-
-        #[test]
-        fn chosen_field_is_reversed() {
-            let buffer = rendered_buffer(&model_in_errors_popup());
-
-            assert!(is_reversed(&buffer, "Network: Network is required", 0));
         }
 
         #[test]

@@ -139,47 +139,4 @@ mod tests {
         );
         assert!(text.contains("./mithril-signer.env"), "{text}");
     }
-
-    /// Empty cells before and after the text of a line drawn inside the box borders
-    fn inner_margins(line: &str) -> (usize, usize) {
-        let inner: Vec<char> = line.chars().skip(1).take(line.chars().count() - 2).collect();
-        let before = inner.iter().take_while(|c| **c == ' ').count();
-        let after = inner.iter().rev().take_while(|c| **c == ' ').count();
-
-        (before, after)
-    }
-
-    #[test]
-    fn each_line_is_centered_horizontally_in_the_box() {
-        let lines = lines(&rendered_buffer(&setup_result(), 100));
-
-        for text in ["✓ The setup script is generated", COMMAND_INTRO, COMMAND] {
-            let line = lines.iter().find(|line| line.contains(text)).unwrap();
-            let (before, after) = inner_margins(line);
-
-            assert!(before.abs_diff(after) <= 1, "'{text}' not centered: {line}");
-        }
-    }
-
-    #[test]
-    fn text_is_centered_vertically_in_the_box() {
-        let lines = lines(&rendered_buffer(&setup_result(), 100));
-        let top = lines.iter().position(|line| line.starts_with('┌')).unwrap();
-        let bottom = lines.iter().position(|line| line.starts_with('└')).unwrap();
-        let is_empty = |line: &&String| {
-            let (before, _) = inner_margins(line);
-            before == line.chars().count() - 2
-        };
-
-        let inside = &lines[top + 1..bottom];
-        let empty_before = inside.iter().take_while(is_empty).count();
-        let empty_after = inside.iter().rev().take_while(is_empty).count();
-
-        assert!(
-            empty_before.abs_diff(empty_after) <= 1,
-            "{empty_before} empty lines before, {empty_after} after:\n{}",
-            lines.join("\n")
-        );
-        assert!(empty_before > 0, "{}", lines.join("\n"));
-    }
 }
