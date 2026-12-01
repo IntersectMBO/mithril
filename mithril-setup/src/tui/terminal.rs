@@ -26,7 +26,7 @@ pub fn review(
     errors: Vec<FieldError>,
 ) -> io::Result<ReviewOutcome> {
     let mut terminal = ratatui::try_init()?;
-    let result = TerminalModes::enable().and_then(|_terminal_modes| {
+    let result = TerminalModesGuard::enable().and_then(|_terminal_modes| {
         run_review(&mut terminal, ReviewModel::new(specs, store, errors))
     });
     ratatui::restore();
@@ -89,9 +89,9 @@ fn run_result(terminal: &mut DefaultTerminal, setup_result: &SetupResult) -> io:
 /// Without the bracketed paste, a pasted text arrives as typed keys, its newlines as `Enter`.
 /// The modes are disabled on drop, also on a panic: the ratatui panic hook does not disable them,
 /// which would leave the terminal printing escape sequences on each mouse move or paste.
-struct TerminalModes;
+struct TerminalModesGuard;
 
-impl TerminalModes {
+impl TerminalModesGuard {
     fn enable() -> io::Result<Self> {
         // Created first, so the modes are disabled when dropped if enabling one of them fails
         let modes = Self;
@@ -104,7 +104,7 @@ impl TerminalModes {
     }
 }
 
-impl Drop for TerminalModes {
+impl Drop for TerminalModesGuard {
     fn drop(&mut self) {
         // Nothing else can be done if it fails while dropping
         let _ = execute!(stdout(), DisableBracketedPaste);

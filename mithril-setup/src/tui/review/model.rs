@@ -13,6 +13,12 @@ pub enum Action {
     /// Select the next row, or focus the `Continue` button from the last row
     Down,
 
+    /// Move the cursor one character to the left, or focus the `Abort` button from a button
+    Left,
+
+    /// Move the cursor one character to the right, or focus the `Continue` button from a button
+    Right,
+
     /// Focus the `Continue` button
     FocusContinue,
 
@@ -45,12 +51,6 @@ pub enum Action {
 
     /// Move the cursor to the end of the word after it
     MoveWordForward,
-
-    /// Move the cursor one character to the left, or focus the `Abort` button from a button
-    Left,
-
-    /// Move the cursor one character to the right, or focus the `Continue` button from a button
-    Right,
 
     /// Move the cursor to the start of the edited value
     Home,
@@ -143,7 +143,7 @@ pub enum Status {
     /// The value is unset and has no error (it is optional)
     NotSet,
 
-    /// The value is unset and has errors
+    /// The value is unset but mandatory
     Missing,
 
     /// The value is set and has errors
