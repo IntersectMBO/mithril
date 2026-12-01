@@ -6,7 +6,8 @@ use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
-use crate::tui::setup_result::model::{COMMAND_INTRO, SetupResult};
+use crate::runner::SetupResult;
+use crate::tui::setup_result::model::COMMAND_INTRO;
 use crate::tui::widgets::{ButtonWidget, WrappedText};
 
 const HELP: &[&str] = &["Enter/Esc exit"];

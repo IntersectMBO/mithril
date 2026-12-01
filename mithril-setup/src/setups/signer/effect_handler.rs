@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 
-use crate::runner::{EffectHandler, ReviewOutcome};
+use crate::runner::{EffectHandler, SetupResult};
 use crate::schema::{FieldError, check_store};
 use crate::setups::signer::{
     AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
@@ -11,8 +11,6 @@ use crate::setups::signer::{
     RUN_INTERVAL, STORE_RETENTION_LIMIT, signer_schema,
 };
 use crate::store::{Origin, Store};
-use crate::tui;
-use crate::tui::setup_result::model::SetupResult;
 
 /// Era reader adapter parameters of the mainnet example of the signer guide, a long value
 // Placeholder until the real guessing is implemented
@@ -22,11 +20,12 @@ const ERA_READER_ADAPTER_PARAMS_EXAMPLE: &str = r#"{"address": "addr1qy72kwgm6ky
 // Placeholder until the real guessing is implemented
 const PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG_EXAMPLE: &str = r#"{"type": "cardano-chain", "address": "addr1v9lsegaw82vh9w37km08s8szleet6adw82xzl8wjujpcyxq84hq9a", "verification_key": "5b3134392c3133392c38352c38302c32342c3130352c3130382c3138332c33352c33382c33382c34342c37332c3130312c3136392c35352c372c37382c302c3136372c3231302c31392c31392c3138372c3134312c37352c3134352c36392c31312c3234382c3132322c31305d"}"#;
 
-/// Message shown once the setup script is generated
-const SCRIPT_GENERATED_MESSAGE: &str = "The setup script of the Mithril signer is generated";
-
-/// Placeholder of the command running the setup script, to update once the script exists
-const SETUP_COMMAND_PLACEHOLDER: &str = "./mithril-signer-setup.sh --env-file ./mithril-signer.env";
+/// Result shown once the setup script is generated
+pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
+    message: "The setup script of the Mithril signer is generated",
+    // Placeholder of the command running the setup script, to update once the script exists
+    command: "./mithril-signer-setup.sh --env-file ./mithril-signer.env",
+};
 
 /// Effect handler performing the I/O needed to setup a Mithril signer
 pub struct SignerEffectHandler;
@@ -76,13 +75,6 @@ impl EffectHandler for SignerEffectHandler {
         Ok(store)
     }
 
-    async fn review(&self, store: Store, errors: Vec<FieldError>) -> Result<ReviewOutcome, String> {
-        tokio::task::spawn_blocking(move || tui::terminal::review(signer_schema(), store, errors))
-            .await
-            .map_err(|error| format!("Review task failed: {error}"))?
-            .map_err(|error| format!("Review failed: {error}"))
-    }
-
     async fn validate(&self, store: Store) -> Result<(), Vec<FieldError>> {
         check_store(&signer_schema(), &store)
     }
@@ -90,18 +82,6 @@ impl EffectHandler for SignerEffectHandler {
     async fn export_to_artifact(&self, _store: Store) -> Result<(), String> {
         // The setup script is not generated yet
         Ok(())
-    }
-
-    async fn show_result(&self) -> Result<(), String> {
-        let setup_result = SetupResult {
-            message: SCRIPT_GENERATED_MESSAGE,
-            command: SETUP_COMMAND_PLACEHOLDER,
-        };
-
-        tokio::task::spawn_blocking(move || tui::terminal::show_result(setup_result))
-            .await
-            .map_err(|error| format!("Result task failed: {error}"))?
-            .map_err(|error| format!("Result display failed: {error}"))
     }
 }
 

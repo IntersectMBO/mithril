@@ -6,7 +6,8 @@ use tracing::info;
 
 use crate::CommandContext;
 use crate::runner::{RunOutcome, run};
-use crate::setups::signer::SignerEffectHandler;
+use crate::setups::signer::{SIGNER_SETUP_RESULT, SignerEffectHandler, signer_schema};
+use crate::tui::user_interface::TuiUserInterface;
 
 /// Set up a Mithril signer
 #[derive(Parser, Debug, Clone)]
@@ -18,7 +19,12 @@ impl SignerCommand {
         context.require_unstable("signer", None)?;
         info!("signer command");
 
-        match run(&SignerEffectHandler).await.map_err(|reason| anyhow!(reason))? {
+        let user_interface = TuiUserInterface::new(signer_schema(), SIGNER_SETUP_RESULT);
+
+        match run(&SignerEffectHandler, &user_interface)
+            .await
+            .map_err(|reason| anyhow!(reason))?
+        {
             RunOutcome::Completed => Ok(()),
             RunOutcome::Aborted => Err(anyhow!("Setup aborted by the user")),
         }

@@ -1,20 +1,12 @@
 //! Pure model of the result screen
 
+use crate::runner::SetupResult;
+
 /// Introduction of the command to run
 pub const COMMAND_INTRO: &str = "Run this command to finish the setup:";
 
 /// Indentation of the command, so it stands out from the texts around it
 pub const COMMAND_INDENT: &str = "  ";
-
-/// Result of the setup shown to the user
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SetupResult {
-    /// What the setup produced
-    pub message: &'static str,
-
-    /// Command the user runs to finish the setup
-    pub command: &'static str,
-}
 
 impl SetupResult {
     /// Text printed in the terminal once the screen is exited, the screen being cleared

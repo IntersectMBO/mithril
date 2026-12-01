@@ -10,13 +10,13 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 
-use crate::runner::ReviewOutcome;
+use crate::runner::{ReviewOutcome, SetupResult};
 use crate::schema::{FieldError, FieldSpec};
 use crate::store::Store;
 use crate::tui::review::keys::{mouse_to_action, paste_to_action, to_action};
 use crate::tui::review::model::ReviewModel;
 use crate::tui::review::view::render;
-use crate::tui::setup_result::model::{Action as ResultAction, SetupResult};
+use crate::tui::setup_result::model::Action as ResultAction;
 use crate::tui::setup_result::{keys as result_keys, view as result_view};
 
 /// Let the user review the store values described by the specs in a table (blocking)
