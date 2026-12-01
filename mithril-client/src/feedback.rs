@@ -55,7 +55,7 @@
 use async_trait::async_trait;
 use mithril_common::entities::ImmutableFileNumber;
 use serde::Serialize;
-use slog::{Logger, info};
+use slog::{Logger, info, warn};
 use std::sync::{Arc, RwLock};
 use strum::Display;
 use uuid::Uuid;
@@ -147,6 +147,14 @@ pub enum MithrilEventCardanoDatabase {
     DigestDownloadCompleted {
         /// Unique identifier used to track a cardano database download
         download_id: String,
+    },
+    /// A download source has been disabled for the remaining files of the download, which are
+    /// downloaded from their other locations
+    DownloadSourceDisabled {
+        /// Unique identifier used to track a cardano database download
+        download_id: String,
+        /// Type of the disabled download source (e.g. `IPFS`)
+        source: String,
     },
 }
 
@@ -289,6 +297,9 @@ impl MithrilEvent {
             ) => download_id,
             MithrilEvent::CardanoDatabase(
                 MithrilEventCardanoDatabase::DigestDownloadCompleted { download_id, .. },
+            ) => download_id,
+            MithrilEvent::CardanoDatabase(
+                MithrilEventCardanoDatabase::DownloadSourceDisabled { download_id, .. },
             ) => download_id,
             MithrilEvent::CertificateChainValidationStarted {
                 certificate_chain_validation_id,
@@ -500,6 +511,14 @@ impl FeedbackReceiver for SlogFeedbackReceiver {
                 MithrilEventCardanoDatabase::DigestDownloadCompleted { download_id },
             ) => {
                 info!(self.logger, "Digest download completed"; "download_id" => download_id);
+            }
+            MithrilEvent::CardanoDatabase(
+                MithrilEventCardanoDatabase::DownloadSourceDisabled {
+                    download_id,
+                    source,
+                },
+            ) => {
+                warn!(self.logger, "Download source disabled, the remaining files are downloaded from their other locations"; "download_id" => download_id, "source" => source);
             }
             MithrilEvent::CertificateChainValidationStarted {
                 certificate_chain_validation_id,

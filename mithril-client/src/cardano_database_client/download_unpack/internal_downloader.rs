@@ -206,7 +206,8 @@ impl InternalArtifactDownloader {
 
         let mut immutable_tasks = vec![];
         #[cfg(feature = "unstable")]
-        let ipfs_circuit_breaker = CircuitBreaker::default();
+        let ipfs_circuit_breaker =
+            CircuitBreaker::new(self.feedback_sender.clone(), download_id, "IPFS");
         for immutable_file_number in immutable_file_numbers_to_download {
             immutable_tasks.push(self.new_immutable_download_task(
                 immutable_locations,
@@ -529,6 +530,8 @@ mod tests {
 
         use crate::MithrilError;
         use crate::cardano_database_client::CardanoDatabaseClient;
+        #[cfg(feature = "unstable")]
+        use crate::feedback::{FeedbackReceiver, StackFeedbackReceiver};
         use crate::file_downloader::{FakeAncillaryFileBuilder, MockFileDownloader};
 
         use super::*;
@@ -1363,7 +1366,9 @@ mod tests {
                 ..CardanoDatabaseSnapshot::dummy()
             };
             let target_dir = temp_dir_create!();
+            let feedback_receiver = Arc::new(StackFeedbackReceiver::new());
             let client = CardanoDatabaseClientDependencyInjector::new()
+                .with_feedback_receivers(&[feedback_receiver.clone() as Arc<dyn FeedbackReceiver>])
                 .with_ipfs_file_downloader(Arc::new({
                     MockFileDownloaderBuilder::default()
                         .with_file_uri("WhateverCiD/00001.tar.zst")
@@ -1395,6 +1400,18 @@ mod tests {
                 )
                 .await
                 .unwrap();
+
+            let events = feedback_receiver.stacked_events();
+            let download_id = events[0].event_id().to_string();
+            assert!(
+                events.contains(&MithrilEvent::CardanoDatabase(
+                    MithrilEventCardanoDatabase::DownloadSourceDisabled {
+                        download_id,
+                        source: "IPFS".to_string(),
+                    }
+                )),
+                "expected a DownloadSourceDisabled event, got: {events:#?}"
+            );
         }
 
         #[tokio::test]
@@ -1877,7 +1894,7 @@ mod tests {
                     1,
                     &target_dir,
                     "download_id",
-                    CircuitBreaker::default(),
+                    CircuitBreaker::dummy(),
                     coin_flip_result,
                 )
                 .unwrap();
@@ -1904,7 +1921,7 @@ mod tests {
                     1,
                     &target_dir,
                     "download_id",
-                    CircuitBreaker::default(),
+                    CircuitBreaker::dummy(),
                     coin_flip_result,
                 )
                 .unwrap();

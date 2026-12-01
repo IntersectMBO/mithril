@@ -105,6 +105,7 @@ impl FeedbackReceiver for IndicatifFeedbackReceiver {
                         cardano_database_multi_pb.finish_child_bar("Ancillary").await;
                     }
                 }
+                MithrilEventCardanoDatabase::DownloadSourceDisabled { .. } => {}
             },
             MithrilEvent::CertificateChainValidationStarted {
                 certificate_chain_validation_id: _,
