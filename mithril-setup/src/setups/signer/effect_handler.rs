@@ -12,13 +12,16 @@ use crate::setups::signer::{
 };
 use crate::store::{Origin, Store};
 
-/// Era reader adapter parameters of the mainnet example of the signer guide, a long value
+/// Era reader adapter parameters of the pre-release-preview network (`era.addr` and `era.vkey` in
+/// `mithril-infra/configuration/pre-release-preview`), a long value
 // Placeholder until the real guessing is implemented
-const ERA_READER_ADAPTER_PARAMS_EXAMPLE: &str = r#"{"address": "addr1qy72kwgm6kypyc5maw0h8mfagwag8wjnx6emgfnsnhqaml6gx7gg4tzplw9l32nsgclqax7stc4u6c5dn0ctljwscm2sqv0teg", "verification_key": "5b31312c3133342c3231352c37362c3134312c3232302c3131312c3135342c36332c3233302c3131342c31322c38372c37342c39342c3137322c3133322c32372c39362c3138362c3132362c3137382c31392c3131342c33302c3234332c36342c3134312c3131302c38332c38362c31395d"}"#;
+const ERA_READER_ADAPTER_PARAMS_EXAMPLE: &str = r#"{"address": "addr_test1qrv5xfwh043mlc3vk5d97s4nmhxu7cmleyssvhx37gkfyejfe8d38v3vsfgetjafgrsdc49krug8wf04h5rmtengtejqlxrksk", "verification_key": "5b35352c3232382c3134342c38372c3133382c3133362c34382c382c31342c3138372c38352c3134382c39372c3233322c3235352c3232392c33382c3234342c3234372c3230342c3139382c31332c33312c3232322c32352c3136342c35322c3130322c39312c3132302c3230382c3134375d"}"#;
 
-/// Protocol configuration reader adapter configuration of the mainnet example of the signer guide
+/// Protocol configuration reader adapter configuration of the pre-release-preview network
+/// (`protocol-config.addr` and `protocol-config.vkey` in
+/// `mithril-infra/configuration/pre-release-preview`)
 // Placeholder until the real guessing is implemented
-const PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG_EXAMPLE: &str = r#"{"type": "cardano-chain", "address": "addr1v9lsegaw82vh9w37km08s8szleet6adw82xzl8wjujpcyxq84hq9a", "verification_key": "5b3134392c3133392c38352c38302c32342c3130352c3130382c3138332c33352c33382c33382c34342c37332c3130312c3136392c35352c372c37382c302c3136372c3231302c31392c31392c3138372c3134312c37352c3134352c36392c31312c3234382c3132322c31305d"}"#;
+const PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG_EXAMPLE: &str = r#"{"type": "cardano-chain", "address": "addr_test1vzr8zwqdyj6egxe28gqvhrf760ulczljzkqyglltlpj7y2cuf2zka", "verification_key": "5b37372c3138332c3137312c3230312c31362c3231322c3234322c3131372c3232352c382c31322c3235332c36312c3233302c3133392c34372c3232332c3234362c3230322c38312c3139332c3230352c3235322c3134342c3234302c3131322c36302c3133392c3230372c32352c3131382c3232355d"}"#;
 
 /// Result shown once the setup script is generated
 pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
