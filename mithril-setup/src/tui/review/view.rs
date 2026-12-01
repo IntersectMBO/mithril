@@ -1,7 +1,7 @@
 //! Rendering of the review table
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Flex, Layout};
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, HighlightSpacing, Paragraph, Row, Table, TableState};
@@ -38,6 +38,43 @@ const FOOTER_BORDERS_HEIGHT: u16 = 2;
 
 /// Draw the review table, its buttons and its footer in the frame
 pub fn render(model: &ReviewModel, frame: &mut Frame) {
+    // The footer takes the full width, its texts go on more lines when they don't fit
+    let footer_block = Block::bordered();
+    let footer_lines = footer_lines(model, footer_block.inner(frame.area()).width.into());
+    let footer_height = FOOTER_BORDERS_HEIGHT + footer_lines.len() as u16;
+
+    let [table_area, buttons_area, footer_area] = Layout::vertical([
+        Constraint::Min(TABLE_MIN_HEIGHT),
+        Constraint::Length(BUTTONS_HEIGHT),
+        Constraint::Length(footer_height),
+    ])
+    .areas(frame.area());
+
+    render_table(model, frame, table_area);
+    render_buttons(model, frame, buttons_area);
+    frame.render_widget(
+        Paragraph::new(footer_lines).block(footer_block),
+        footer_area,
+    );
+
+    // Drawn last, over the table
+    if let Mode::ErrorsPopup { selected } = model.mode() {
+        let model_rows = model.rows();
+        let popup = ErrorsPopup {
+            rows: model
+                .rows_in_error()
+                .iter()
+                .filter_map(|index| model_rows.get(*index))
+                .collect(),
+            selected: *selected,
+        };
+        frame.render_widget(popup, table_area);
+    }
+}
+
+/// Lines of the footer in the given width: the description and the errors of the described row,
+/// then the keys help
+fn footer_lines(model: &ReviewModel, width: usize) -> Vec<Line<'static>> {
     let model_rows = model.rows();
     let rows_in_error = model.rows_in_error();
 
@@ -68,25 +105,25 @@ pub fn render(model: &ReviewModel, frame: &mut Frame) {
         Mode::OnButton(_) => BUTTONS_HELP,
         Mode::ErrorsPopup { .. } => ERRORS_POPUP_HELP,
     };
-    // The footer takes the full width, its texts go on more lines when they don't fit
-    let footer_block = Block::bordered();
-    let footer_width = footer_block.inner(frame.area()).width.into();
-    let description_lines = WrappedText::words(description).lines(footer_width);
-    let errors_lines = WrappedText::words(&errors).lines(footer_width);
-    let help_lines = WrappedText::key_help(help).lines(footer_width);
-    let footer_lines_count = description_lines.len() + errors_lines.len() + help_lines.len();
-    let footer_height = FOOTER_BORDERS_HEIGHT + footer_lines_count as u16;
 
-    let [table_area, buttons_area, footer_area] = Layout::vertical([
-        Constraint::Min(TABLE_MIN_HEIGHT),
-        Constraint::Length(BUTTONS_HEIGHT),
-        Constraint::Length(footer_height),
-    ])
-    .areas(frame.area());
+    // An empty errors text still takes a line, so the help lines don't move between rows
+    let description_lines = WrappedText::words(description).lines(width);
+    let errors_lines = WrappedText::words(&errors).lines(width);
+    let help_lines = WrappedText::key_help(help).lines(width);
+    description_lines
+        .into_iter()
+        .map(Line::from)
+        .chain(errors_lines.into_iter().map(|line| Line::from(line).red()))
+        .chain(help_lines.into_iter().map(|line| Line::from(line).dim()))
+        .collect()
+}
 
+/// Draw the table of the values in the area, with the selected row highlighted
+fn render_table(model: &ReviewModel, frame: &mut Frame, area: Rect) {
     let table_block = Block::bordered().title(" Review ");
-    let value_column = ValueColumn::in_table(table_block.inner(table_area));
+    let value_column = ValueColumn::in_table(table_block.inner(area));
 
+    let model_rows = model.rows();
     let table_rows = model_rows.iter().enumerate().map(|(index, row)| {
         let value = match model.mode() {
             Mode::Editing { buffer, cursor } if index == model.selected() => {
@@ -132,8 +169,11 @@ pub fn render(model: &ReviewModel, frame: &mut Frame) {
         Mode::Navigating | Mode::Editing { .. } => Some(model.selected()),
     };
     let mut table_state = TableState::default().with_selected(selected_row);
-    frame.render_stateful_widget(table, table_area, &mut table_state);
+    frame.render_stateful_widget(table, area, &mut table_state);
+}
 
+/// Draw the `Abort` and `Continue` buttons centered in the area, with the focused one highlighted
+fn render_buttons(model: &ReviewModel, frame: &mut Frame, area: Rect) {
     let focused_button = match model.mode() {
         Mode::OnButton(button) => Some(*button),
         Mode::Navigating | Mode::Editing { .. } | Mode::ErrorsPopup { .. } => None,
@@ -153,31 +193,9 @@ pub fn render(model: &ReviewModel, frame: &mut Frame) {
     ])
     .flex(Flex::Center)
     .spacing(BUTTONS_SPACING)
-    .areas(buttons_area);
+    .areas(area);
     frame.render_widget(abort_button, abort_area);
     frame.render_widget(continue_button, continue_area);
-
-    // An empty errors text still takes a line, so the help lines don't move between rows
-    let footer_lines: Vec<Line> = description_lines
-        .into_iter()
-        .map(Line::from)
-        .chain(errors_lines.into_iter().map(|line| Line::from(line).red()))
-        .chain(help_lines.into_iter().map(|line| Line::from(line).dim()))
-        .collect();
-    let footer = Paragraph::new(footer_lines).block(footer_block);
-    frame.render_widget(footer, footer_area);
-
-    // Drawn last, over the table
-    if let Mode::ErrorsPopup { selected } = model.mode() {
-        let popup = ErrorsPopup {
-            rows: rows_in_error
-                .iter()
-                .filter_map(|index| model_rows.get(*index))
-                .collect(),
-            selected: *selected,
-        };
-        frame.render_widget(popup, table_area);
-    }
 }
 
 #[cfg(test)]
