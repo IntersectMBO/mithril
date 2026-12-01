@@ -105,7 +105,18 @@ impl FeedbackReceiver for IndicatifFeedbackReceiver {
                         cardano_database_multi_pb.finish_child_bar("Ancillary").await;
                     }
                 }
-                MithrilEventCardanoDatabase::DownloadSourceDisabled { .. } => {}
+                MithrilEventCardanoDatabase::DownloadSourceDisabled {
+                    download_id: _,
+                    source,
+                } => {
+                    if let Some(cardano_database_multi_pb) =
+                        self.cardano_database_multi_pb.read().await.as_ref()
+                    {
+                        cardano_database_multi_pb.print_warning(&format!(
+                            "{source} download source disabled, the remaining files are downloaded from the other locations"
+                        ));
+                    }
+                }
             },
             MithrilEvent::CertificateChainValidationStarted {
                 certificate_chain_validation_id: _,
