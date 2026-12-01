@@ -3,13 +3,22 @@
 //!
 //! The configuration of a reader is found by convention: for the `release-mainnet` network, the
 //! era reader address is `mithril-infra/configuration/release-mainnet/era.addr`. The build fails
-//! when the convention is not followed by `networks.json`, or when a file is missing.
+//! when the convention is not followed by `networks.json`, when a file is missing, or when a
+//! Cardano network of `networks.json` is unknown.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+
+/// Shared with the crate, so that the build knows the same Cardano networks as the parser of
+/// `networks.json`
+#[allow(dead_code)]
+#[path = "src/guessing/cardano_network.rs"]
+mod cardano_network;
+
+use cardano_network::CardanoNetwork;
 
 /// Readers declared in `networks.json`, with the prefix of their configuration files
 const READERS: [(&str, &str); 2] = [
@@ -22,6 +31,7 @@ fn main() {
     let networks_json = repository.join("networks.json");
     let configuration_dir = repository.join("mithril-infra").join("configuration");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/guessing/cardano_network.rs");
     println!("cargo:rerun-if-changed={}", networks_json.display());
     println!("cargo:rerun-if-changed={}", configuration_dir.display());
 
@@ -30,6 +40,7 @@ fn main() {
     let networks: Value = serde_json::from_str(&content).unwrap_or_else(|error| {
         panic!("'{}' is not a valid JSON: {error}", networks_json.display())
     });
+    check_cardano_networks(&networks);
 
     let readers_configuration = mithril_networks(&networks)
         .map(|(name, network)| {
@@ -56,6 +67,20 @@ fn main() {
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     fs::write(out_dir.join("embedded_mithril_networks.rs"), code).unwrap();
+}
+
+/// Fail the build when a Cardano network of `networks.json` is unknown, since the embedded
+/// Mithril networks could not be parsed at runtime
+fn check_cardano_networks(networks: &Value) {
+    let networks = networks.as_object().expect("'networks.json' must be a JSON object");
+    for name in networks.keys() {
+        if CardanoNetwork::from_name(name).is_none() {
+            panic!(
+                "Unknown Cardano network '{name}' in 'networks.json', add it to \
+                 'CardanoNetwork::from_name' to embed it"
+            );
+        }
+    }
 }
 
 /// Mithril networks of `networks.json`, with their name, for all the Cardano networks
