@@ -3,9 +3,11 @@
 //!
 //! The configuration of a reader is found by convention: for the `release-mainnet` network, the
 //! era reader address is `mithril-infra/configuration/release-mainnet/era.addr`. The build fails
-//! when the convention is not followed by `networks.json`, when a file is missing, or when a
-//! Cardano network of `networks.json` is unknown.
+//! when the convention is not followed by `networks.json`, when a file is missing, when a
+//! Cardano network of `networks.json` is unknown, or when `networks.json` does not match the
+//! structure expected by the parser of the crate.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,11 +16,23 @@ use serde_json::Value;
 
 /// Shared with the crate, so that the build knows the same Cardano networks as the parser of
 /// `networks.json`
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "the build script only uses `CardanoNetwork::from_name`"
+)]
 #[path = "src/guessing/cardano_network.rs"]
 mod cardano_network;
 
+/// Shared with the crate, so that the build rejects the same `networks.json` as its parser
+#[expect(
+    dead_code,
+    reason = "the build script only checks the structure, it reads no field"
+)]
+#[path = "src/guessing/networks_json.rs"]
+mod networks_json;
+
 use cardano_network::CardanoNetwork;
+use networks_json::CardanoNetworkEntry;
 
 /// Readers declared in `networks.json`, with the prefix of their configuration files
 const READERS: [(&str, &str); 2] = [
@@ -32,6 +46,7 @@ fn main() {
     let configuration_dir = repository.join("mithril-infra").join("configuration");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/guessing/cardano_network.rs");
+    println!("cargo:rerun-if-changed=src/guessing/networks_json.rs");
     println!("cargo:rerun-if-changed={}", networks_json.display());
     println!("cargo:rerun-if-changed={}", configuration_dir.display());
 
@@ -41,6 +56,7 @@ fn main() {
         panic!("'{}' is not a valid JSON: {error}", networks_json.display())
     });
     check_cardano_networks(&networks);
+    check_structure(&content);
 
     let readers_configuration = mithril_networks(&networks)
         .map(|(name, network)| {
@@ -83,16 +99,34 @@ fn check_cardano_networks(networks: &Value) {
     }
 }
 
+/// Fail the build when `networks.json` does not match the structure expected by the parser of
+/// the crate, since the embedded Mithril networks could not be parsed at runtime
+fn check_structure(content: &str) {
+    if let Err(error) = serde_json::from_str::<BTreeMap<String, CardanoNetworkEntry>>(content) {
+        panic!("'networks.json' does not match the expected structure: {error}");
+    }
+}
+
 /// Mithril networks of `networks.json`, with their name, for all the Cardano networks
+///
+/// A Cardano network without `mithril-networks` has no Mithril network.
 fn mithril_networks(networks: &Value) -> impl Iterator<Item = (&str, &Value)> {
     networks
         .as_object()
         .expect("'networks.json' must be a JSON object")
-        .values()
-        .filter_map(|cardano_network| cardano_network.get("mithril-networks")?.as_array())
+        .iter()
+        .filter_map(|(cardano_network, entry)| {
+            let mithril_networks = entry.get("mithril-networks")?;
+            Some(mithril_networks.as_array().unwrap_or_else(|| {
+                panic!("'mithril-networks' of '{cardano_network}' must be a JSON array")
+            }))
+        })
         .flatten()
-        .filter_map(Value::as_object)
-        .flatten()
+        .flat_map(|element| {
+            element.as_object().unwrap_or_else(|| {
+                panic!("An element of 'mithril-networks' must be a JSON object, got '{element}'")
+            })
+        })
         .map(|(name, network)| (name.as_str(), network))
 }
 

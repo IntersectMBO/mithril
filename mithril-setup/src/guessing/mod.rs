@@ -6,6 +6,7 @@ mod cardano_network;
 mod dmq_network;
 mod mithril_environment;
 mod mithril_networks;
+mod networks_json;
 mod signer_runtime_defaults;
 
 pub use cardano_network::*;

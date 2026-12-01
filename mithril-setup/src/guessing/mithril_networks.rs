@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, anyhow};
-use serde::Deserialize;
 
+use super::networks_json::{CardanoNetworkEntry, MithrilNetworkEntry, ReaderAdapterEntry};
 use crate::guessing::{CardanoNetwork, MithrilEnvironment};
 
 /// `networks.json` and the readers configuration, embedded by the build script
@@ -160,23 +160,6 @@ impl From<(&str, &str)> for ReaderConfiguration {
     }
 }
 
-/// A Cardano network of `networks.json`, only the keys used by the guessing
-#[derive(Debug, Deserialize)]
-struct CardanoNetworkEntry {
-    #[serde(rename = "mithril-networks", default)]
-    mithril_networks: Vec<BTreeMap<String, MithrilNetworkEntry>>,
-}
-
-/// A Mithril network of `networks.json`, only the keys used by the guessing
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct MithrilNetworkEntry {
-    #[serde(default)]
-    aggregators: Vec<AggregatorEntry>,
-    era_reader: Option<ReaderAdapterEntry>,
-    protocol_configuration_reader: Option<ReaderAdapterEntry>,
-}
-
 impl MithrilNetworkEntry {
     fn resolve(
         self,
@@ -217,13 +200,6 @@ impl MithrilNetworkEntry {
     }
 }
 
-/// A reader adapter of `networks.json`, only its type: its configuration is given apart
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct ReaderAdapterEntry {
-    adapter_type: String,
-}
-
 impl ReaderAdapterEntry {
     fn resolve(self, configuration: Option<&ReaderConfiguration>) -> anyhow::Result<ReaderAdapter> {
         let configuration = configuration.ok_or_else(|| anyhow!("No configuration given"))?;
@@ -234,12 +210,6 @@ impl ReaderAdapterEntry {
             verification_key: configuration.verification_key.trim().to_string(),
         })
     }
-}
-
-/// An aggregator of `networks.json`
-#[derive(Debug, Deserialize)]
-struct AggregatorEntry {
-    url: String,
 }
 
 #[cfg(test)]
