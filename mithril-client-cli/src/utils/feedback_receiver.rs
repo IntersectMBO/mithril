@@ -117,6 +117,9 @@ impl FeedbackReceiver for IndicatifFeedbackReceiver {
                         ));
                     }
                 }
+                _ => {
+                    // Events added to the library after this receiver are ignored
+                }
             },
             MithrilEvent::CertificateChainValidationStarted {
                 certificate_chain_validation_id: _,
@@ -165,6 +168,9 @@ impl FeedbackReceiver for IndicatifFeedbackReceiver {
             | MithrilEvent::SnapshotAncillaryDownloadProgress { .. }
             | MithrilEvent::SnapshotAncillaryDownloadCompleted { .. } => {
                 // Legacy v1 snapshot events are ignored after v1 backend decommission.
+            }
+            _ => {
+                // Events added to the library after this receiver are ignored
             }
         }
     }

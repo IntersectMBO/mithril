@@ -64,6 +64,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Eq, PartialEq, Display, Serialize)]
 #[strum(serialize_all = "PascalCase")]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum MithrilEventCardanoDatabase {
     /// Cardano Database download sequence started
     Started {
@@ -162,6 +163,7 @@ pub enum MithrilEventCardanoDatabase {
 #[derive(Debug, Clone, Eq, PartialEq, Display, Serialize)]
 #[strum(serialize_all = "PascalCase")]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum MithrilEvent {
     /// A snapshot download has started
     SnapshotDownloadStarted {
