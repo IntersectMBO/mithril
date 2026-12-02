@@ -31,6 +31,7 @@ As a minor extension, we have adopted a slightly different versioning convention
 
 - **BREAKING** changes in Mithril client library:
   - The `MithrilCertificateVerifier::new` function takes the certificate chain cache and its verification mode as parameters, which only users building the certificate verifier without the `ClientBuilder` must provide (`None` and `CertificateVerifierCacheMode::default()` to keep the previous behavior).
+  - The `MithrilEvent` and `MithrilEventCardanoDatabase` feedback events are now `#[non_exhaustive]`, matches on them must handle unknown events with a wildcard arm.
 
 - **UNSTABLE**:
   - IPFS:
@@ -41,6 +42,7 @@ As a minor extension, we have adopted a slightly different versioning convention
     - The Mithril client library and CLI can authenticate to a Kubo RPC API protected by `API.Authorizations` with a Bearer token, set with the new `ClientBuilder::with_ipfs_rpc_auth_token` function of the library or the new `--ipfs-rpc-auth-token` option (`IPFS_RPC_AUTH_TOKEN` environment variable) of the `cardano-db download` command of the CLI. Credentials in the IPFS RPC URL still work and take precedence over the token.
     - The Mithril client library and CLI no longer download all the immutable files through IPFS first when an IPFS RPC URL is configured: IPFS is now tried first only for the share advertised by the aggregator, the other files try IPFS last.
     - New `--ipfs-managed-node` option of the `cardano-db download` command of the Mithril client CLI to download through a Kubo node run by the client for the duration of the download, with the Kubo release downloaded from GitHub and cached on first use.
+    - The Mithril client library and CLI retry with increasing timeouts when the Kubo node is slow to find a file, and report when IPFS is disabled for the remaining files with the new `DownloadSourceDisabled` feedback event of the library and a warning in the CLI.
     - When the Mithril aggregator re-creates immutable files archives (e.g. after clearing their cache), it uploads them to IPFS again and unpins the previous ones so they can be garbage collected.
   - The SNARK proof systems are enabled by default in the Mithril nodes, client and libraries. Only `mithril-stm` and `mithril-common` can still leave them out with `--no-default-features`.
   - Mithril setup:
