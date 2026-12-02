@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{Context, anyhow};
 
 use super::networks_json::{CardanoNetworkEntry, MithrilNetworkEntry, ReaderAdapterEntry};
-use crate::guessing::{CardanoNetwork, MithrilEnvironment};
+use crate::guessing::CardanoNetwork;
 
 /// `networks.json` and the readers configuration, embedded by the build script
 mod embedded {
@@ -27,9 +27,6 @@ pub struct MithrilNetworks {
 pub struct MithrilNetwork {
     /// Name of the network, ie: `release-mainnet`
     pub name: String,
-
-    /// Kind of environment of the network, identified by its name
-    pub environment: MithrilEnvironment,
 
     /// Endpoint of the first aggregator of the network
     pub aggregator_endpoint: Option<String>,
@@ -187,7 +184,6 @@ impl MithrilNetworkEntry {
                 .with_context(|| format!("Invalid protocol configuration reader of '{name}'"))?;
 
         Ok(MithrilNetwork {
-            environment: MithrilEnvironment::from_mithril_network(&name),
             aggregator_endpoint: self
                 .aggregators
                 .into_iter()
@@ -294,22 +290,6 @@ mod tests {
         }
 
         #[test]
-        fn identifies_the_environment_of_each_mithril_network_from_its_name() {
-            let mithril_networks = mithril_networks();
-
-            let environments: Vec<MithrilEnvironment> = mithril_networks
-                .running_on(CardanoNetwork::Preview)
-                .iter()
-                .map(|network| network.environment)
-                .collect();
-
-            assert_eq!(
-                vec![MithrilEnvironment::PreRelease, MithrilEnvironment::Testing],
-                environments
-            );
-        }
-
-        #[test]
         fn reads_the_endpoint_of_the_first_aggregator() {
             let mithril_networks = mithril_networks();
 
@@ -362,7 +342,6 @@ mod tests {
             assert_eq!(
                 MithrilNetwork {
                     name: "ivc-snark-preview".to_string(),
-                    environment: MithrilEnvironment::Testing,
                     aggregator_endpoint: Some(
                         "https://aggregator.ivc-snark-preview.example.com/aggregator".to_string()
                     ),
