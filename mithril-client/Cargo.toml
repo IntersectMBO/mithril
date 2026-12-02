@@ -25,7 +25,14 @@ default = ["num-integer-backend", "enable-http-compression", "snark"]
 full = ["fs"]
 
 # Enable file system-related functionality for Cardano database downloads
-fs = ["dep:flume", "dep:tar", "tokio/fs", "tokio/rt", "dep:zstd"]
+fs = [
+    "dep:flume",
+    "dep:mithril-cardano-node-internal-database",
+    "dep:tar",
+    "dep:zstd",
+    "tokio/fs",
+    "tokio/rt",
+]
 unstable = []
 
 # These features are for support of dependent crates only.
@@ -85,7 +92,7 @@ zstd = { version = "0.14.5", optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 mithril-aggregator-discovery = { path = "../internal/mithril-aggregator-discovery", version = "0.3.0" }
-mithril-cardano-node-internal-database = { path = "../internal/cardano-node/mithril-cardano-node-internal-database", version = "0.4.1" }
+mithril-cardano-node-internal-database = { path = "../internal/cardano-node/mithril-cardano-node-internal-database", version = "0.4.1", optional = true }
 rand = { version = "0.10.4" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
