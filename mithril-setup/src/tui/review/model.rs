@@ -1,7 +1,7 @@
 //! Pure model of the review table
 
 use crate::runner::ReviewOutcome;
-use crate::schema::{FieldError, FieldSpec, check_store};
+use crate::schema::{FieldError, FieldSpec};
 use crate::store::{Origin, Store};
 
 /// Actions the user can perform on the review table
@@ -173,29 +173,13 @@ pub struct ReviewModel {
 
 impl ReviewModel {
     /// Create a model reviewing the store values described by the specs
-    ///
-    /// The values are checked right away, their errors are added to the given ones.
     pub fn new(specs: Vec<FieldSpec>, store: Store, errors: Vec<FieldError>) -> Self {
-        let mut model = Self {
+        Self {
             specs,
             store,
             errors,
             selected: 0,
             mode: Mode::Navigating,
-        };
-        model.check_all_values();
-
-        model
-    }
-
-    /// Add the errors of all the values, skipping the ones already known
-    fn check_all_values(&mut self) {
-        if let Err(errors) = check_store(&self.specs, &self.store) {
-            for error in errors {
-                if !self.errors.contains(&error) {
-                    self.errors.push(error);
-                }
-            }
         }
     }
 
@@ -528,10 +512,14 @@ mod tests {
             let mut store = Store::default();
             store.set("a", "value", Origin::Discovered);
             store.set("c", "value", Origin::Discovered);
+            let errors = vec![
+                FieldError::new("b", "B is required"),
+                FieldError::new("d", "D is required"),
+            ];
             let mut model = ReviewModel::new(
                 vec![spec("a", "A"), spec("b", "B"), spec("c", "C"), spec("d", "D")],
                 store,
-                vec![],
+                errors,
             );
             model.update(Action::FocusContinue);
             model.update(Action::Confirm);
@@ -604,52 +592,6 @@ mod tests {
             let outcome = model_in_errors_popup().update(Action::Abort);
 
             assert_eq!(Some(ReviewOutcome::Aborted), outcome);
-        }
-    }
-
-    mod checks_on_open {
-        use super::*;
-
-        fn errors_of_row(model: &ReviewModel, index: usize) -> Vec<String> {
-            model.rows().remove(index).errors
-        }
-
-        #[test]
-        fn values_are_checked_when_the_review_opens() {
-            let model = ReviewModel::new(vec![spec("a", "A")], Store::default(), vec![]);
-
-            assert_eq!(vec!["A is required".to_string()], errors_of_row(&model, 0));
-        }
-
-        #[test]
-        fn given_errors_are_kept_next_to_the_errors_found_on_open() {
-            let errors = vec![FieldError::new("a", "socket not found")];
-
-            let model = ReviewModel::new(vec![spec("a", "A")], Store::default(), errors);
-
-            assert_eq!(
-                vec!["socket not found".to_string(), "A is required".to_string()],
-                errors_of_row(&model, 0)
-            );
-        }
-
-        #[test]
-        fn errors_given_and_found_on_open_are_not_duplicated() {
-            let errors = vec![FieldError::new("a", "A is required")];
-
-            let model = ReviewModel::new(vec![spec("a", "A")], Store::default(), errors);
-
-            assert_eq!(vec!["A is required".to_string()], errors_of_row(&model, 0));
-        }
-
-        #[test]
-        fn first_row_is_selected_at_start_even_with_errors_further_down() {
-            let mut store = Store::default();
-            store.set("a", "value", Origin::Discovered);
-
-            let model = ReviewModel::new(vec![spec("a", "A"), spec("b", "B")], store, vec![]);
-
-            assert_eq!(0, model.selected());
         }
     }
 
@@ -1354,10 +1296,14 @@ mod tests {
         fn confirm_with_errors_opens_the_errors_popup_instead_of_ending() {
             let mut store = Store::default();
             store.set("a", "value", Origin::Discovered);
+            let errors = vec![
+                FieldError::new("b", "B is required"),
+                FieldError::new("c", "C is required"),
+            ];
             let mut model = ReviewModel::new(
                 vec![spec("a", "A"), spec("b", "B"), spec("c", "C")],
                 store,
-                vec![],
+                errors,
             );
             model.update(Action::FocusContinue);
 

@@ -233,10 +233,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_reviews_again_with_errors_when_validation_fails() {
+    async fn run_reviews_the_guessed_values_with_their_validation_errors() {
         let validation_errors = vec![FieldError::new("key", "invalid field")];
         let handler = FakeHandler {
             validate_results: Mutex::new(VecDeque::from([Err(validation_errors.clone())])),
+            ..FakeHandler::succeeding()
+        };
+        let user_interface = FakeUserInterface::succeeding();
+
+        let result = run(&handler, &user_interface).await;
+
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        assert_eq!(
+            vec![validation_errors],
+            *user_interface.received_review_errors.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_reviews_again_with_errors_when_validation_fails() {
+        let validation_errors = vec![FieldError::new("key", "invalid field")];
+        let handler = FakeHandler {
+            validate_results: Mutex::new(VecDeque::from([Ok(()), Err(validation_errors.clone())])),
             ..FakeHandler::succeeding()
         };
         let user_interface = FakeUserInterface::succeeding();

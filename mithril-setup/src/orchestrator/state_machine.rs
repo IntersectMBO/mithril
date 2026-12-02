@@ -12,7 +12,7 @@ pub enum State {
     /// Discovering fields's values from the environment
     Discovering,
 
-    /// Guessing fields's values from the previous discovering state
+    /// Guessing fields's values from the previous discovering state, then checking their integrity
     Guessing(Store),
 
     /// Interacting with the user to confirm or modify the values
@@ -78,7 +78,7 @@ pub enum Effect {
     Review {
         /// Store to review
         store: Store,
-        /// Validation errors of a previous review, empty on the first review
+        /// Validation errors of the store values
         errors: Vec<FieldError>,
     },
 
@@ -104,14 +104,19 @@ pub fn transition(state: &State, event: Event) -> Result<(State, Option<Effect>)
         (State::Discovering, Event::Discovered(Err(reason))) => Ok((State::Failed(reason), None)),
 
         (State::Guessing(_), Event::Guessed(Ok(store))) => Ok((
-            State::Reviewing(store.clone()),
-            Some(Effect::Review {
-                store,
-                errors: vec![],
-            }),
+            State::Guessing(store.clone()),
+            Some(Effect::Validate(store)),
         )),
 
         (State::Guessing(_), Event::Guessed(Err(reason))) => Ok((State::Failed(reason), None)),
+
+        (State::Guessing(store), Event::Validated(result)) => Ok((
+            State::Reviewing(store.clone()),
+            Some(Effect::Review {
+                store: store.clone(),
+                errors: result.err().unwrap_or_default(),
+            }),
+        )),
 
         (State::Reviewing(_), Event::Reviewed(Ok(store))) => Ok((
             State::Validating(store.clone()),
@@ -192,8 +197,28 @@ mod tests {
     }
 
     #[test]
-    fn guessing_guessed_ok_goes_to_reviewing_and_requests_review_without_errors() {
+    fn guessing_guessed_ok_stays_in_guessing_and_requests_validation() {
         let result = transition(&State::Guessing(store()), Event::Guessed(Ok(store())));
+
+        assert_eq!(
+            Ok((State::Guessing(store()), Some(Effect::Validate(store())))),
+            result
+        );
+    }
+
+    #[test]
+    fn guessing_guessed_err_goes_to_failed() {
+        let result = transition(
+            &State::Guessing(store()),
+            Event::Guessed(Err("boom".to_string())),
+        );
+
+        assert_eq!(Ok((State::Failed("boom".to_string()), None)), result);
+    }
+
+    #[test]
+    fn guessing_validated_ok_goes_to_reviewing_and_requests_review_without_errors() {
+        let result = transition(&State::Guessing(store()), Event::Validated(Ok(())));
 
         assert_eq!(
             Ok((
@@ -208,13 +233,23 @@ mod tests {
     }
 
     #[test]
-    fn guessing_guessed_err_goes_to_failed() {
+    fn guessing_validated_err_goes_to_reviewing_and_requests_review_with_errors() {
+        let errors = vec![FieldError::new("key", "invalid field")];
         let result = transition(
             &State::Guessing(store()),
-            Event::Guessed(Err("boom".to_string())),
+            Event::Validated(Err(errors.clone())),
         );
 
-        assert_eq!(Ok((State::Failed("boom".to_string()), None)), result);
+        assert_eq!(
+            Ok((
+                State::Reviewing(store()),
+                Some(Effect::Review {
+                    store: store(),
+                    errors
+                })
+            )),
+            result
+        );
     }
 
     #[test]
