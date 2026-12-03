@@ -6,7 +6,7 @@ use sqlite::Connection;
 
 use mithril_common::StdResult;
 
-use super::LayoutRc2026w44;
+use super::{LayoutRc2026w44, LayoutRc2026w48};
 
 /// The layout of the immutable partition of the LeiosDB of one node release.
 ///
@@ -26,6 +26,9 @@ impl LeiosImmutableDatabaseLayoutProvider {
     /// First cardano-node version whose LeiosDB follows the `rc-2026w44` layout.
     const FIRST_RC_2026W44_CARDANO_NODE_VERSION: Version = Version::new(11, 2, 0);
 
+    /// First cardano-node version whose LeiosDB follows the `rc-2026w48` layout.
+    const FIRST_RC_2026W48_CARDANO_NODE_VERSION: Version = Version::new(11, 2, 3);
+
     /// Selects the LeiosDB layout of a cardano-node version.
     ///
     /// A pre-release or a build of a version has the layout of that version.
@@ -33,7 +36,9 @@ impl LeiosImmutableDatabaseLayoutProvider {
         version: &Version,
     ) -> StdResult<Arc<dyn LeiosImmutableDatabaseLayout>> {
         let release_version = Version::new(version.major, version.minor, version.patch);
-        if release_version >= Self::FIRST_RC_2026W44_CARDANO_NODE_VERSION {
+        if release_version >= Self::FIRST_RC_2026W48_CARDANO_NODE_VERSION {
+            Ok(Arc::new(LayoutRc2026w48))
+        } else if release_version >= Self::FIRST_RC_2026W44_CARDANO_NODE_VERSION {
             Ok(Arc::new(LayoutRc2026w44))
         } else {
             Err(anyhow!(
@@ -49,7 +54,7 @@ mod tests {
 
     #[test]
     fn selects_the_rc_2026w44_layout_from_cardano_node_11_2_0() {
-        for version in [Version::new(11, 2, 0), Version::new(11, 3, 1)] {
+        for version in [Version::new(11, 2, 0), Version::new(11, 2, 2)] {
             let layout =
                 LeiosImmutableDatabaseLayoutProvider::layout_for_cardano_node_version(&version)
                     .unwrap();
@@ -67,6 +72,17 @@ mod tests {
                 .unwrap();
 
         assert_eq!(layout.name(), "rc-2026w44");
+    }
+
+    #[test]
+    fn selects_the_rc_2026w48_layout_from_cardano_node_11_2_3() {
+        for version in [Version::new(11, 2, 3), Version::new(11, 3, 1)] {
+            let layout =
+                LeiosImmutableDatabaseLayoutProvider::layout_for_cardano_node_version(&version)
+                    .unwrap();
+
+            assert_eq!(layout.name(), "rc-2026w48");
+        }
     }
 
     #[test]
