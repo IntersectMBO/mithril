@@ -45,6 +45,7 @@ As a minor extension, we have adopted a slightly different versioning convention
   - The SNARK proof systems are enabled by default in the Mithril nodes, client and libraries. Only `mithril-stm` and `mithril-common` can still leave them out with `--no-default-features`.
   - Mithril setup:
     - The `signer` command of the Mithril setup runs a minimal setup orchestrator, which discovers, reviews in an interactive terminal table, validates and saves the signer configuration values.
+    - The review table of the `signer` command shows the status of each value, the description and errors of the selected one, and `Abort` and `Continue` buttons, with a popup listing the values in error, mouse wheel and paste support, then a result screen with the command to run.
 
 | Crate               | Version |
 | ------------------- | ------- |

@@ -12,7 +12,7 @@ pub enum State {
     /// Discovering fields's values from the environment
     Discovering,
 
-    /// Guessing fields's values from the previous discovering state
+    /// Guessing fields's values from the previous discovering state, then checking their integrity
     Guessing(Store),
 
     /// Interacting with the user to confirm or modify the values
@@ -23,6 +23,9 @@ pub enum State {
 
     /// Saving the values to the desired output
     Saving(Store),
+
+    /// Showing the result of the saved values
+    ShowingResult,
 
     /// Final state, the orchestrator has finished its work
     Done,
@@ -55,6 +58,9 @@ pub enum Event {
     /// The Store saving finished, or the reason of its failure
     Saved(Result<(), String>),
 
+    /// The user closed the result, or the reason of its display failure
+    ResultShown(Result<(), String>),
+
     /// The user aborted the flow
     Aborted,
 }
@@ -72,7 +78,7 @@ pub enum Effect {
     Review {
         /// Store to review
         store: Store,
-        /// Validation errors of a previous review, empty on the first review
+        /// Validation errors of the store values
         errors: Vec<FieldError>,
     },
 
@@ -81,6 +87,9 @@ pub enum Effect {
 
     /// Save the values to the desired output
     Save(Store),
+
+    /// Show the result of the saved values to the user
+    ShowResult,
 }
 
 /// Transition function to move from one state to another based on the event
@@ -95,14 +104,19 @@ pub fn transition(state: &State, event: Event) -> Result<(State, Option<Effect>)
         (State::Discovering, Event::Discovered(Err(reason))) => Ok((State::Failed(reason), None)),
 
         (State::Guessing(_), Event::Guessed(Ok(store))) => Ok((
-            State::Reviewing(store.clone()),
-            Some(Effect::Review {
-                store,
-                errors: vec![],
-            }),
+            State::Guessing(store.clone()),
+            Some(Effect::Validate(store)),
         )),
 
         (State::Guessing(_), Event::Guessed(Err(reason))) => Ok((State::Failed(reason), None)),
+
+        (State::Guessing(store), Event::Validated(result)) => Ok((
+            State::Reviewing(store.clone()),
+            Some(Effect::Review {
+                store: store.clone(),
+                errors: result.err().unwrap_or_default(),
+            }),
+        )),
 
         (State::Reviewing(_), Event::Reviewed(Ok(store))) => Ok((
             State::Validating(store.clone()),
@@ -124,9 +138,17 @@ pub fn transition(state: &State, event: Event) -> Result<(State, Option<Effect>)
             }),
         )),
 
-        (State::Saving(_), Event::Saved(Ok(()))) => Ok((State::Done, None)),
+        (State::Saving(_), Event::Saved(Ok(()))) => {
+            Ok((State::ShowingResult, Some(Effect::ShowResult)))
+        }
 
         (State::Saving(_), Event::Saved(Err(reason))) => Ok((State::Failed(reason), None)),
+
+        (State::ShowingResult, Event::ResultShown(Ok(()))) => Ok((State::Done, None)),
+
+        (State::ShowingResult, Event::ResultShown(Err(reason))) => {
+            Ok((State::Failed(reason), None))
+        }
 
         (State::Done | State::Failed(_) | State::Aborted, Event::Aborted) => Err(format!(
             "{:?} is not accepted in final state {state:?}",
@@ -175,8 +197,28 @@ mod tests {
     }
 
     #[test]
-    fn guessing_guessed_ok_goes_to_reviewing_and_requests_review_without_errors() {
+    fn guessing_guessed_ok_stays_in_guessing_and_requests_validation() {
         let result = transition(&State::Guessing(store()), Event::Guessed(Ok(store())));
+
+        assert_eq!(
+            Ok((State::Guessing(store()), Some(Effect::Validate(store())))),
+            result
+        );
+    }
+
+    #[test]
+    fn guessing_guessed_err_goes_to_failed() {
+        let result = transition(
+            &State::Guessing(store()),
+            Event::Guessed(Err("boom".to_string())),
+        );
+
+        assert_eq!(Ok((State::Failed("boom".to_string()), None)), result);
+    }
+
+    #[test]
+    fn guessing_validated_ok_goes_to_reviewing_and_requests_review_without_errors() {
+        let result = transition(&State::Guessing(store()), Event::Validated(Ok(())));
 
         assert_eq!(
             Ok((
@@ -191,13 +233,23 @@ mod tests {
     }
 
     #[test]
-    fn guessing_guessed_err_goes_to_failed() {
+    fn guessing_validated_err_goes_to_reviewing_and_requests_review_with_errors() {
+        let errors = vec![FieldError::new("key", "invalid field")];
         let result = transition(
             &State::Guessing(store()),
-            Event::Guessed(Err("boom".to_string())),
+            Event::Validated(Err(errors.clone())),
         );
 
-        assert_eq!(Ok((State::Failed("boom".to_string()), None)), result);
+        assert_eq!(
+            Ok((
+                State::Reviewing(store()),
+                Some(Effect::Review {
+                    store: store(),
+                    errors
+                })
+            )),
+            result
+        );
     }
 
     #[test]
@@ -251,10 +303,10 @@ mod tests {
     }
 
     #[test]
-    fn saving_saved_ok_goes_to_done() {
+    fn saving_saved_ok_goes_to_showing_result_and_requests_result_display() {
         let result = transition(&State::Saving(store()), Event::Saved(Ok(())));
 
-        assert_eq!(Ok((State::Done, None)), result);
+        assert_eq!(Ok((State::ShowingResult, Some(Effect::ShowResult))), result);
     }
 
     #[test]
@@ -262,6 +314,23 @@ mod tests {
         let result = transition(
             &State::Saving(store()),
             Event::Saved(Err("boom".to_string())),
+        );
+
+        assert_eq!(Ok((State::Failed("boom".to_string()), None)), result);
+    }
+
+    #[test]
+    fn showing_result_result_shown_ok_goes_to_done() {
+        let result = transition(&State::ShowingResult, Event::ResultShown(Ok(())));
+
+        assert_eq!(Ok((State::Done, None)), result);
+    }
+
+    #[test]
+    fn showing_result_result_shown_err_goes_to_failed() {
+        let result = transition(
+            &State::ShowingResult,
+            Event::ResultShown(Err("boom".to_string())),
         );
 
         assert_eq!(Ok((State::Failed("boom".to_string()), None)), result);
@@ -276,6 +345,7 @@ mod tests {
             State::Reviewing(store()),
             State::Validating(store()),
             State::Saving(store()),
+            State::ShowingResult,
         ] {
             let result = transition(&state, Event::Aborted);
 
