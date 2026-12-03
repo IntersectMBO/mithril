@@ -75,11 +75,13 @@ impl IpfsUploader {
     pub async fn batch_upload_to_dir(&self, files: &[PathBuf]) -> StdResult<IpfsCid> {
         self.ensure_directory_exists().await?;
 
-        let existing_entries = self
-            .rpc_client
-            .list_directory_files(&self.ipfs_dir_path)
-            .await
-            .with_context(|| "listing files in IPFS MFS directory")?;
+        let existing_entries = retry(
+            || async { self.rpc_client.list_directory_files(&self.ipfs_dir_path).await },
+            self.retry_policy(),
+            format!(" Directory files listing: {}", self.ipfs_dir_path),
+        )
+        .await
+        .with_context(|| "listing files in IPFS MFS directory")?;
 
         let mut uploaded_files = 0;
         for file_path in files {
@@ -704,6 +706,36 @@ mod tests {
             };
 
             uploader.ensure_directory_exists().await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn retries_directory_files_listing() {
+            let mut uploader = IpfsUploader::new_for_test(MFS_DIR, |mock| {
+                mock.expect_create_dir().return_once(|_| Ok(())).once();
+                mock.expect_list_directory_files()
+                    .with(eq(IpfsMfsDirPath::from(MFS_DIR)))
+                    .return_once(|_| Err(anyhow!("first listing failed")))
+                    .once();
+                mock.expect_list_directory_files()
+                    .with(eq(IpfsMfsDirPath::from(MFS_DIR)))
+                    .return_once(|_| Ok(HashSet::from(["existing-file.txt".to_string()])))
+                    .once();
+                mock.expect_upload_file().never();
+                mock.expect_get_dir_cid()
+                    .return_once(|_| Ok("directory-cid".to_string()))
+                    .once();
+            });
+            uploader.retry_policy = FileUploadRetryPolicy {
+                attempts: 2,
+                delay_between_attempts: Duration::from_millis(5),
+            };
+
+            let directory_cid = uploader
+                .batch_upload_to_dir(&[PathBuf::from("/local/existing-file.txt")])
+                .await
+                .unwrap();
+
+            assert_eq!("directory-cid", directory_cid);
         }
 
         #[tokio::test]
