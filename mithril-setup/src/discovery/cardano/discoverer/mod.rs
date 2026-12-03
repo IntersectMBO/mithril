@@ -9,6 +9,7 @@ mod test_doubles;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use tracing::{debug, info};
 
 use crate::discovery::cardano::command_line::NodeCommandLine;
@@ -19,6 +20,13 @@ use crate::discovery::cardano::{
 
 pub use error::*;
 use node_selection::select_node;
+
+/// Discovers the facts of the Cardano node running on the machine
+#[async_trait]
+pub trait NodeDiscoverer: Send + Sync {
+    /// Discover the facts of the Cardano node running on the machine
+    async fn discover(&self) -> Result<CardanoDiscovery, CardanoDiscoveryError>;
+}
 
 /// Discovers the facts of the Cardano block producer node through the given probes
 pub struct CardanoDiscoverer {
@@ -123,6 +131,13 @@ impl CardanoDiscoverer {
     }
 }
 
+#[async_trait]
+impl NodeDiscoverer for CardanoDiscoverer {
+    async fn discover(&self) -> Result<CardanoDiscovery, CardanoDiscoveryError> {
+        CardanoDiscoverer::discover(self).await
+    }
+}
+
 /// A running node with what is known about it
 struct DetectedNode {
     instance: NodeInstance,
@@ -155,6 +170,18 @@ mod tests {
         let result = CardanoDiscoverer::host().detect_nodes().await;
 
         assert!(result.is_ok(), "Expected Ok, got {result:?}");
+    }
+
+    #[tokio::test]
+    async fn discoverer_is_usable_as_a_node_discoverer() {
+        let discoverer: Arc<dyn NodeDiscoverer> = Arc::new(FakeProbes::default().discoverer());
+
+        let result = discoverer.discover().await;
+
+        assert!(
+            matches!(result, Err(CardanoDiscoveryError::NoCardanoNode)),
+            "Expected Err(NoCardanoNode), got {result:?}"
+        );
     }
 
     mod detect_nodes {
