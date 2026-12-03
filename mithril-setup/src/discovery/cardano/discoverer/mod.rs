@@ -173,6 +173,18 @@ mod tests {
         assert!(result.is_ok(), "Expected Ok, got {result:?}");
     }
 
+    #[tokio::test]
+    async fn discoverer_is_usable_as_a_node_discoverer() {
+        let discoverer: Arc<dyn NodeDiscoverer> = Arc::new(FakeProbes::default().discoverer());
+
+        let result = discoverer.discover().await;
+
+        assert!(
+            matches!(result, Err(CardanoDiscoveryError::NoCardanoNode)),
+            "Expected Err(NoCardanoNode), got {result:?}"
+        );
+    }
+
     mod detect_nodes {
         use super::*;
 
