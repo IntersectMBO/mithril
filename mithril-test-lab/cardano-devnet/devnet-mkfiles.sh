@@ -22,6 +22,9 @@ SCRIPT_DIRECTORY=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 # Generate the Leios artifacts (Leios mode only)
 . ${SCRIPT_DIRECTORY}/mkfiles/mkfiles-leios.sh
 
+# Generate the restored node artifacts
+. ${SCRIPT_DIRECTORY}/mkfiles/mkfiles-restored-node.sh
+
 # Generate the DMQ nodes topology
 . ${SCRIPT_DIRECTORY}/mkfiles/mkfiles-topology-dmq.sh
 

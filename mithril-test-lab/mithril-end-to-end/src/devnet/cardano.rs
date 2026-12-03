@@ -455,6 +455,64 @@ impl Devnet {
         }
     }
 
+    /// Path of the socket of the node started with [Devnet::start_restored_node].
+    pub fn restored_node_socket_path(&self) -> PathBuf {
+        self.artifacts_dir.join("node-restored/ipc/node.sock")
+    }
+
+    /// Starts in the background a full node on a database restored by the client, connected to
+    /// the pools of the devnet.
+    pub async fn start_restored_node(&self, restored_db_path: &Path) -> StdResult<()> {
+        let run_script = "start-restored-node.sh";
+        let run_script_path = self.artifacts_dir.join(run_script);
+        let mut run_command = self.build_command(&run_script_path)?;
+        run_command.env("RESTORED_DB_PATH", restored_db_path);
+
+        info!("Starting a Cardano node on the restored database"; "script" => &run_script_path.display(), "restored_db_path" => &restored_db_path.display());
+
+        let status = run_command
+            .spawn()
+            .with_context(|| "Failed to start a Cardano node on the restored database")?
+            .wait_forwarding_output_to_slog_scope(run_script)
+            .await
+            .with_context(|| "Error while starting a Cardano node on the restored database")?;
+        match status.code() {
+            Some(0) => Ok(()),
+            Some(code) => Err(anyhow!(
+                "Start Cardano node on the restored database exited with status code: {code}"
+            )),
+            None => Err(anyhow!(
+                "Start Cardano node on the restored database terminated by signal"
+            )),
+        }
+    }
+
+    /// Stops the node started with [Devnet::start_restored_node] and waits for its exit, which
+    /// frees the restored database for the next restoration.
+    pub async fn stop_restored_node(&self) -> StdResult<()> {
+        let run_script = "stop-restored-node.sh";
+        let run_script_path = self.artifacts_dir.join(run_script);
+        let mut run_command = self.build_command(&run_script_path)?;
+
+        info!("Stopping the Cardano node on the restored database"; "script" => &run_script_path.display());
+
+        let status = run_command
+            .spawn()
+            .with_context(|| "Failed to stop the Cardano node on the restored database")?
+            .wait_forwarding_output_to_slog_scope(run_script)
+            .await
+            .with_context(|| "Error while stopping the Cardano node on the restored database")?;
+        match status.code() {
+            Some(0) => Ok(()),
+            Some(code) => Err(anyhow!(
+                "Stop Cardano node on the restored database exited with status code: {code}"
+            )),
+            None => Err(anyhow!(
+                "Stop Cardano node on the restored database terminated by signal"
+            )),
+        }
+    }
+
     pub async fn transfer_funds(&self) -> StdResult<()> {
         let run_script = "payment-mithril.sh";
         let run_script_path = self.artifacts_dir.join(run_script);
