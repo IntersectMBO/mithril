@@ -179,15 +179,18 @@ impl IpfsUploader {
     }
 
     async fn ensure_directory_exists(&self) -> StdResult<()> {
-        self.rpc_client
-            .create_dir(&self.ipfs_dir_path)
-            .await
-            .with_context(|| {
-                format!(
-                    "Failed to create directory '{}' in IPFS",
-                    self.ipfs_dir_path
-                )
-            })
+        retry(
+            || async { self.rpc_client.create_dir(&self.ipfs_dir_path).await },
+            self.retry_policy(),
+            format!(" Directory creation: {}", self.ipfs_dir_path),
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "Failed to create directory '{}' in IPFS",
+                self.ipfs_dir_path
+            )
+        })
     }
 
     async fn upload_file_once(&self, filepath: &Path) -> StdResult<FileUri> {
@@ -681,6 +684,26 @@ mod tests {
             let directory_cid = uploader.get_current_directory_cid().await.unwrap();
 
             assert_eq!("directory-cid", directory_cid);
+        }
+
+        #[tokio::test]
+        async fn retries_directory_creation() {
+            let mut uploader = IpfsUploader::new_for_test(MFS_DIR, |mock| {
+                mock.expect_create_dir()
+                    .with(eq(IpfsMfsDirPath::from(MFS_DIR)))
+                    .return_once(|_| Err(anyhow!("first create directory failed")))
+                    .once();
+                mock.expect_create_dir()
+                    .with(eq(IpfsMfsDirPath::from(MFS_DIR)))
+                    .return_once(|_| Ok(()))
+                    .once();
+            });
+            uploader.retry_policy = FileUploadRetryPolicy {
+                attempts: 2,
+                delay_between_attempts: Duration::from_millis(5),
+            };
+
+            uploader.ensure_directory_exists().await.unwrap();
         }
 
         #[tokio::test]
