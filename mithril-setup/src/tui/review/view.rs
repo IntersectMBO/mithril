@@ -1,10 +1,14 @@
 //! Rendering of the review table
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
 use ratatui::style::{Style, Stylize};
+use ratatui::symbols::scrollbar;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Cell, HighlightSpacing, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{
+    Block, Cell, HighlightSpacing, Paragraph, Row, Scrollbar, ScrollbarOrientation, ScrollbarState,
+    Table, TableState,
+};
 
 use crate::tui::review::columns::{COLUMN_SPACING, COLUMNS, HIGHLIGHT_SYMBOL, ValueColumn};
 use crate::tui::review::errors_popup::ErrorsPopup;
@@ -29,6 +33,8 @@ const CONTINUE_DESCRIPTION: &str = "Check the values and go to the next step";
 // Layout sizes are counted in terminal cells: rows for heights, characters for widths
 /// Minimum height of the table, it takes all the remaining rows
 const TABLE_MIN_HEIGHT: u16 = 3;
+/// Height of the table header line
+const TABLE_HEADER_HEIGHT: u16 = 1;
 /// Height of the buttons line
 const BUTTONS_HEIGHT: u16 = 1;
 /// Space between two buttons
@@ -151,7 +157,11 @@ fn render_table(model: &ReviewModel, frame: &mut Frame, area: Rect) {
     });
 
     let table = Table::new(table_rows, COLUMNS)
-        .header(Row::new(vec!["Label", "Value", "Origin", "Status"]).bold())
+        .header(
+            Row::new(vec!["Label", "Value", "Origin", "Status"])
+                .height(TABLE_HEADER_HEIGHT)
+                .bold(),
+        )
         .block(table_block)
         .column_spacing(COLUMN_SPACING)
         // While editing the row is bold, so the reversed cursor stands out
@@ -173,6 +183,34 @@ fn render_table(model: &ReviewModel, frame: &mut Frame, area: Rect) {
     };
     let mut table_state = TableState::default().with_selected(selected_row);
     frame.render_stateful_widget(table, area, &mut table_state);
+    render_scrollbar(frame, area, model_rows.len(), table_state.offset());
+}
+
+/// Draw a scrollbar over the right border of the table, only when some rows are hidden
+///
+/// The thumb follows the first shown row (the `offset` of the table).
+fn render_scrollbar(frame: &mut Frame, table_area: Rect, rows_count: usize, offset: usize) {
+    // Lines of the rows: inside the top and bottom borders, below the header
+    let inside_borders = table_area.inner(Margin::new(0, 1));
+    let [_, rows_area] =
+        Layout::vertical([Constraint::Length(TABLE_HEADER_HEIGHT), Constraint::Fill(1)])
+            .areas(inside_borders);
+
+    let visible_rows = usize::from(rows_area.height);
+    if rows_count <= visible_rows {
+        return;
+    }
+
+    // The thumb is as long as the track minus the hidden rows, so it moves one cell on each scroll
+    let hidden_rows = rows_count - visible_rows;
+    let mut scrollbar_state = ScrollbarState::new(hidden_rows + 1)
+        .viewport_content_length(visible_rows.saturating_sub(hidden_rows).max(1))
+        .position(offset);
+    let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+        .symbols(scrollbar::VERTICAL)
+        .begin_symbol(None)
+        .end_symbol(None);
+    frame.render_stateful_widget(scrollbar, rows_area, &mut scrollbar_state);
 }
 
 /// Draw the `Abort` and `Continue` buttons centered in the area, with the focused one highlighted
