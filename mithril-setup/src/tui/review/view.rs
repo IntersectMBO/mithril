@@ -120,10 +120,13 @@ fn footer_lines(model: &ReviewModel, width: usize) -> Vec<Line<'static>> {
 
 /// Draw the table of the values in the area, with the selected row highlighted
 fn render_table(model: &ReviewModel, frame: &mut Frame, area: Rect) {
-    let table_block = Block::bordered().title(" Review ");
+    let model_rows = model.rows();
+    let selected_position = format!(" {}/{} ", model.selected() + 1, model_rows.len());
+    let table_block = Block::bordered()
+        .title(" Review ")
+        .title_bottom(Line::from(selected_position).left_aligned());
     let value_column = ValueColumn::in_table(table_block.inner(area));
 
-    let model_rows = model.rows();
     let table_rows = model_rows.iter().enumerate().map(|(index, row)| {
         let value = match model.mode() {
             Mode::Editing { buffer, cursor } if index == model.selected() => {

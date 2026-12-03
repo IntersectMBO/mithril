@@ -30,6 +30,7 @@ The values are listed in a table:
 - **Origin**: `Discovered` (read on the machine), `Guessed` (deduced from other values) or `User` (entered by you)
 - **Status**: `OK`, `Not set` (optional value left unset), `Missing` (required value not set) or `Invalid` (value with errors)
 
+The bottom border of the table shows the position of the selected value, e.g. `3/16`.
 The footer shows the description of the selected value, its errors and the keys available.
 
 | Where        | Keys                                           | Action                                   |

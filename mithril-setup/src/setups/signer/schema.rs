@@ -178,7 +178,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
         },
         FieldSpec {
             key: RUN_INTERVAL,
-            label: "Run interval",
+            label: "Run interval (ms)",
             description: "Interval between two runtime cycles of the signer, in milliseconds",
             presence: Presence::Required,
             rules: vec![integer_between(1, u64::MAX)],
