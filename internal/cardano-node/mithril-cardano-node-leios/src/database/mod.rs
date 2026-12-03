@@ -5,8 +5,10 @@
 
 mod layout;
 mod layout_rc_2026w44;
+mod layout_rc_2026w48;
 mod leios_immutable_database;
 
 pub use layout::*;
 pub use layout_rc_2026w44::*;
+pub use layout_rc_2026w48::*;
 pub use leios_immutable_database::*;
