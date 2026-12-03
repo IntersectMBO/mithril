@@ -2,11 +2,12 @@ use anyhow::Context;
 use reqwest::{RequestBuilder, Response};
 use serde::Deserialize;
 use std::collections::HashSet;
+use std::time::Duration;
 
 use mithril_common::StdResult;
 
 use crate::tools::kubo_rpc_client::api::handle_file_not_exist_error;
-use crate::tools::kubo_rpc_client::{IpfsMfsDirPath, KuboRpcQuery};
+use crate::tools::kubo_rpc_client::{IpfsMfsDirPath, KuboRpcQuery, TIMEOUT_FOR_SLOW_QUERY_SECS};
 
 /// Query to list directories in an MFS (Mutable File System) in IPFS via the Kubo RPC API.
 ///
@@ -56,6 +57,11 @@ impl KuboRpcQuery for IpfsFilesLsQuery {
             .query(&[("arg", &self.dir)])
             // disable sorting (handled rust-side)
             .query(&[("U", "true")]))
+    }
+
+    /// Listing a large MFS directory reads all its blocks, which is slow when the node cache is cold
+    fn timeout(&self) -> Duration {
+        Duration::from_secs(TIMEOUT_FOR_SLOW_QUERY_SECS)
     }
 
     async fn handle_success(&self, response: Response) -> StdResult<Self::Response> {
@@ -175,5 +181,15 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("paths must start with a leading slash"));
+    }
+
+    #[test]
+    fn use_slow_query_timeout_as_listing_a_large_directory_on_a_cold_node_is_slow() {
+        let query = IpfsFilesLsQuery::new(&IpfsMfsDirPath::from("/test"));
+
+        assert_eq!(
+            Duration::from_secs(TIMEOUT_FOR_SLOW_QUERY_SECS),
+            query.timeout()
+        );
     }
 }
