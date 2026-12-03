@@ -1,21 +1,43 @@
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
 use anyhow::{Context, anyhow};
 use slog_scope::{info, warn};
+use thiserror::Error;
 
+use mithril_cardano_node_chain::chain_observer::{ChainObserver, PallasChainObserver};
 use mithril_common::{
-    StdResult,
-    entities::{Epoch, EpochSpecifier, ImmutableFileNumber},
+    CardanoNetwork, StdResult,
+    entities::{Epoch, EpochSpecifier, ImmutableFileNumber, SlotNumber},
     messages::{CardanoDatabaseDigestListMessage, CardanoDatabaseSnapshotListItemMessage},
 };
 
 use crate::{
-    Aggregator, CardanoDbV2Command, Client, ClientCommand, KuboNode,
+    Aggregator, CardanoDbV2Command, Client, ClientCommand, DEVNET_MAGIC_ID, Devnet, KuboNode,
     mithril::IPNS_KEY_NAME_FOR_SNAPSHOT,
     poll_until,
     toolkit::{CheckCertificateToolkit, ScenarioToolkitContext},
-    utils::AttemptResult,
+    utils::{AttemptResult, Backoff, TimeoutReason, file_utils::copy_dir_all},
 };
 
 use super::utils;
+
+/// Error raised when a Cardano node started on the database restored by the client does not follow the chain.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum RestoredCardanoNodeError {
+    /// The node did not reach the slot proving that it follows the chain.
+    #[error(
+        "Cardano node on the restored database stalled at slot {last_slot_number:?}, expected at least slot {target_slot_number}"
+    )]
+    Stalled {
+        /// Slot that the node had to reach.
+        target_slot_number: SlotNumber,
+
+        /// Last slot reported by the node, if it answered.
+        last_slot_number: Option<SlotNumber>,
+    },
+}
 
 #[derive(Debug, Clone)]
 pub struct CheckCardanoDatabaseToolkit {
@@ -68,6 +90,126 @@ impl CheckCardanoDatabaseToolkit {
         }
 
         Ok(())
+    }
+
+    /// Checks that a Cardano node started on the database restored by the client follows the chain:
+    /// its tip must reach the slot that the devnet had reached when the node started, and go past the
+    /// slot of the tip that the node opened its database at.
+    ///
+    /// The node runs on a copy of the restored database and is stopped at the end of the check, so
+    /// that the client can restore another database.
+    pub async fn restored_node_follows_the_chain(
+        &self,
+        devnet: &Devnet,
+        client: &Client,
+        devnet_chain_observer: &dyn ChainObserver,
+    ) -> StdResult<()> {
+        let devnet_slot_number = devnet_chain_observer
+            .get_current_chain_point()
+            .await?
+            .ok_or_else(|| anyhow!("No chain point available on the devnet"))?
+            .slot_number;
+        let restored_node_db_directory = Self::copy_restored_database(devnet, client)?;
+        devnet.start_restored_node(&restored_node_db_directory).await?;
+        let restored_node_chain_observer = PallasChainObserver::new(
+            &devnet.restored_node_socket_path(),
+            CardanoNetwork::TestNet(DEVNET_MAGIC_ID),
+        );
+
+        let opening_slot_number = Self::wait_for_node_to_reach_slot(
+            &restored_node_chain_observer,
+            SlotNumber(0),
+            self.context.startup_readiness_timeout(),
+            self.context.poll_backoff(),
+        )
+        .await
+        .with_context(|| "Checking that a Cardano node opens the restored database")?;
+        let target_slot_number =
+            Self::slot_proving_the_node_follows_the_chain(devnet_slot_number, opening_slot_number);
+        let slot_number = Self::wait_for_node_to_reach_slot(
+            &restored_node_chain_observer,
+            target_slot_number,
+            self.context.startup_readiness_timeout(),
+            self.context.poll_backoff(),
+        )
+        .await
+        .with_context(
+            || "Checking that a Cardano node follows the chain on the restored database",
+        )?;
+        info!("Cardano node on the restored database follows the chain"; "slot_number" => ?slot_number, "target_slot_number" => ?target_slot_number, "opening_slot_number" => ?opening_slot_number);
+
+        devnet.stop_restored_node().await
+    }
+
+    /// Copies the database restored by the client into the directory of the restored node, in place
+    /// of the copy of a previous check, and returns its path.
+    fn copy_restored_database(devnet: &Devnet, client: &Client) -> StdResult<PathBuf> {
+        let restored_db_directory = client.cardano_database_v2_download_dir();
+        let restored_node_db_directory = devnet.artifacts_dir().join("node-restored").join("db");
+        if restored_node_db_directory.exists() {
+            fs::remove_dir_all(&restored_node_db_directory).with_context(|| {
+                format!(
+                    "Failed to remove the previous database of the restored node `{}`",
+                    restored_node_db_directory.display()
+                )
+            })?;
+        }
+        copy_dir_all(&restored_db_directory, &restored_node_db_directory).with_context(|| {
+            format!(
+                "Failed to copy the restored database from `{}` to `{}`",
+                restored_db_directory.display(),
+                restored_node_db_directory.display()
+            )
+        })?;
+
+        Ok(restored_node_db_directory)
+    }
+
+    /// Returns the slot that a restored node must reach to prove that it follows the chain: the slot
+    /// that the devnet had reached when the node started, and at least one slot past the tip that the
+    /// node opened its database at, which the restored files give without any peer.
+    fn slot_proving_the_node_follows_the_chain(
+        devnet_slot_number: SlotNumber,
+        opening_slot_number: SlotNumber,
+    ) -> SlotNumber {
+        devnet_slot_number.max(opening_slot_number + 1)
+    }
+
+    /// Waits for the tip of a Cardano node to reach a slot, and returns the slot of its tip.
+    ///
+    /// An observer error is not a failure: the node does not answer while it opens its database.
+    async fn wait_for_node_to_reach_slot(
+        chain_observer: &dyn ChainObserver,
+        target_slot_number: SlotNumber,
+        timeout: Duration,
+        backoff: Backoff,
+    ) -> StdResult<SlotNumber> {
+        match poll_until!(
+            timeout,
+            backoff,
+            {
+                StdResult::Ok(
+                    chain_observer
+                        .get_current_chain_point()
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|chain_point| chain_point.slot_number),
+                )
+            },
+            until | slot_number: &SlotNumber | *slot_number >= target_slot_number
+        ) {
+            AttemptResult::Ok(slot_number) => Ok(slot_number),
+            AttemptResult::Err(error) => Err(error),
+            AttemptResult::Timeout(reason) => Err(RestoredCardanoNodeError::Stalled {
+                target_slot_number,
+                last_slot_number: match reason {
+                    TimeoutReason::PredicateNotSatisfied(slot_number) => Some(slot_number),
+                    TimeoutReason::NoResponse => None,
+                },
+            }
+            .into()),
+        }
     }
 
     pub async fn wait_for_artifact(
@@ -269,5 +411,117 @@ impl CheckCardanoDatabaseToolkit {
             }
         }
         .with_context(|| format!("Checking IPNS publication of aggregator `{}`", aggregator.name()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mithril_cardano_node_chain::test::double::FakeChainObserver;
+    use mithril_common::entities::{BlockNumber, ChainPoint, TimePoint};
+
+    use super::*;
+
+    const SHORT_TIMEOUT: Duration = Duration::from_millis(20);
+    const SHORT_BACKOFF: Backoff =
+        Backoff::new(Duration::from_millis(1), Duration::from_millis(1), 1);
+
+    fn chain_observer_at_slot(slot_number: u64) -> FakeChainObserver {
+        FakeChainObserver::new(Some(TimePoint::new(
+            1,
+            1,
+            ChainPoint::new(SlotNumber(slot_number), BlockNumber(1), "block-hash"),
+        )))
+    }
+
+    #[test]
+    fn slot_proving_the_node_follows_the_chain_is_the_devnet_slot_for_a_node_opening_behind_it() {
+        let slot_number = CheckCardanoDatabaseToolkit::slot_proving_the_node_follows_the_chain(
+            SlotNumber(100),
+            SlotNumber(60),
+        );
+
+        assert_eq!(slot_number, SlotNumber(100));
+    }
+
+    #[test]
+    fn slot_proving_the_node_follows_the_chain_is_past_the_opening_slot_of_a_node_opening_at_the_devnet_slot()
+     {
+        let slot_number = CheckCardanoDatabaseToolkit::slot_proving_the_node_follows_the_chain(
+            SlotNumber(100),
+            SlotNumber(100),
+        );
+
+        assert_eq!(slot_number, SlotNumber(101));
+    }
+
+    #[test]
+    fn slot_proving_the_node_follows_the_chain_is_past_the_opening_slot_of_a_node_opening_ahead_of_the_devnet_slot()
+     {
+        let slot_number = CheckCardanoDatabaseToolkit::slot_proving_the_node_follows_the_chain(
+            SlotNumber(100),
+            SlotNumber(120),
+        );
+
+        assert_eq!(slot_number, SlotNumber(121));
+    }
+
+    #[tokio::test]
+    async fn wait_for_node_to_reach_slot_returns_the_slot_of_a_node_at_the_target_slot() {
+        let chain_observer = chain_observer_at_slot(100);
+
+        let slot_number = CheckCardanoDatabaseToolkit::wait_for_node_to_reach_slot(
+            &chain_observer,
+            SlotNumber(100),
+            SHORT_TIMEOUT,
+            SHORT_BACKOFF,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(slot_number, SlotNumber(100));
+    }
+
+    #[tokio::test]
+    async fn wait_for_node_to_reach_slot_fails_when_the_node_stays_below_the_target_slot() {
+        let chain_observer = chain_observer_at_slot(99);
+
+        let error = CheckCardanoDatabaseToolkit::wait_for_node_to_reach_slot(
+            &chain_observer,
+            SlotNumber(100),
+            SHORT_TIMEOUT,
+            SHORT_BACKOFF,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            error.downcast_ref::<RestoredCardanoNodeError>(),
+            Some(&RestoredCardanoNodeError::Stalled {
+                target_slot_number: SlotNumber(100),
+                last_slot_number: Some(SlotNumber(99)),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_for_node_to_reach_slot_fails_when_the_node_never_answers() {
+        let chain_observer = FakeChainObserver::new(None);
+
+        let error = CheckCardanoDatabaseToolkit::wait_for_node_to_reach_slot(
+            &chain_observer,
+            SlotNumber(100),
+            SHORT_TIMEOUT,
+            SHORT_BACKOFF,
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            error.downcast_ref::<RestoredCardanoNodeError>(),
+            Some(&RestoredCardanoNodeError::Stalled {
+                target_slot_number: SlotNumber(100),
+                last_slot_number: None,
+            })
+        );
     }
 }

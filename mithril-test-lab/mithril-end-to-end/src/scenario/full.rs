@@ -533,6 +533,17 @@ impl FullScenario {
                     infrastructure.signers().len(),
                 )
                 .await?;
+            if aggregator.is_leader() {
+                self.toolkit
+                    .check
+                    .cardano_database
+                    .restored_node_follows_the_chain(
+                        infrastructure.devnet(),
+                        &client,
+                        aggregator.chain_observer().as_ref(),
+                    )
+                    .await?;
+            }
         }
 
         // Verify that Cardano transactions artifacts are produced and signed correctly
