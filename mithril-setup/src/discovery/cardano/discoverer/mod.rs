@@ -9,6 +9,7 @@ mod test_doubles;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use tracing::{debug, info};
 
 use crate::discovery::cardano::command_line::NodeCommandLine;
@@ -19,6 +20,13 @@ use crate::discovery::cardano::{
 
 pub use error::*;
 use node_selection::select_node;
+
+/// Discovers the facts of the Cardano node running on the machine
+#[async_trait]
+pub trait NodeDiscoverer: Send + Sync {
+    /// Discover the facts of the Cardano node running on the machine
+    async fn discover(&self) -> Result<CardanoDiscovery, CardanoDiscoveryError>;
+}
 
 /// Discovers the facts of the Cardano block producer node through the given probes
 pub struct CardanoDiscoverer {
@@ -120,6 +128,13 @@ impl CardanoDiscoverer {
         }
 
         Ok(nodes)
+    }
+}
+
+#[async_trait]
+impl NodeDiscoverer for CardanoDiscoverer {
+    async fn discover(&self) -> Result<CardanoDiscovery, CardanoDiscoveryError> {
+        CardanoDiscoverer::discover(self).await
     }
 }
 
