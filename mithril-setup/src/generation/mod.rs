@@ -5,6 +5,9 @@
 
 mod environment_file;
 mod script_template;
+mod setup_artifacts;
+pub mod signer;
 
 pub use environment_file::*;
 pub use script_template::*;
+pub use setup_artifacts::*;
