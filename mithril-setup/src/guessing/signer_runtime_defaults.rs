@@ -17,6 +17,12 @@ pub struct SignerRuntimeDefaults {
 
     /// Interval in milliseconds between two runtime cycles of the signer (`RUN_INTERVAL`)
     pub run_interval: u64,
+
+    /// Whether the signer exposes its metrics server (`ENABLE_METRICS_SERVER`)
+    pub enable_metrics_server: bool,
+
+    /// IP address the metrics server of the signer listens on (`METRICS_SERVER_IP`)
+    pub metrics_server_ip: &'static str,
 }
 
 impl SignerRuntimeDefaults {
@@ -24,30 +30,40 @@ impl SignerRuntimeDefaults {
         data_stores_directory: "/opt/mithril/stores",
         store_retention_limit: 5,
         run_interval: 60000,
+        enable_metrics_server: true,
+        metrics_server_ip: "0.0.0.0",
     };
 
     const PREPROD: Self = Self {
         data_stores_directory: "/opt/mithril/stores",
         store_retention_limit: 5,
         run_interval: 60000,
+        enable_metrics_server: true,
+        metrics_server_ip: "0.0.0.0",
     };
 
     const PREVIEW: Self = Self {
         data_stores_directory: "/opt/mithril/stores",
         store_retention_limit: 5,
         run_interval: 60000,
+        enable_metrics_server: true,
+        metrics_server_ip: "0.0.0.0",
     };
 
     const DEVNET: Self = Self {
         data_stores_directory: "/opt/mithril/stores",
         store_retention_limit: 5,
         run_interval: 20000,
+        enable_metrics_server: true,
+        metrics_server_ip: "0.0.0.0",
     };
 
     const PRIVATE: Self = Self {
         data_stores_directory: "/opt/mithril/stores",
         store_retention_limit: 5,
         run_interval: 20000,
+        enable_metrics_server: true,
+        metrics_server_ip: "0.0.0.0",
     };
 
     /// Default runtime values of the signer on the given Cardano network
@@ -91,6 +107,27 @@ mod tests {
             assert_eq!(
                 5,
                 SignerRuntimeDefaults::from_cardano_network(network).store_retention_limit,
+                "for {network:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn enables_the_metrics_server_on_each_network() {
+        for network in ALL_NETWORKS {
+            assert!(
+                SignerRuntimeDefaults::from_cardano_network(network).enable_metrics_server,
+                "for {network:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn gives_the_metrics_server_ip_of_each_network() {
+        for network in ALL_NETWORKS {
+            assert_eq!(
+                "0.0.0.0",
+                SignerRuntimeDefaults::from_cardano_network(network).metrics_server_ip,
                 "for {network:?}"
             );
         }
