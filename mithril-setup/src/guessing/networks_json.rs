@@ -10,6 +10,8 @@ use serde::Deserialize;
 /// A Cardano network of `networks.json`, only the keys used by the guessing
 #[derive(Debug, Deserialize)]
 pub(super) struct CardanoNetworkEntry {
+    #[serde(rename = "dmq-minimum-version")]
+    pub(super) dmq_minimum_version: Option<String>,
     #[serde(rename = "mithril-networks", default)]
     pub(super) mithril_networks: Vec<BTreeMap<String, MithrilNetworkEntry>>,
 }

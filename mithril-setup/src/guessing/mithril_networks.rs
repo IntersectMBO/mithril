@@ -16,10 +16,12 @@ mod embedded {
     include!(concat!(env!("OUT_DIR"), "/embedded_mithril_networks.rs"));
 }
 
-/// The Mithril networks, grouped by the Cardano network they run on
+/// The Mithril networks, grouped by the Cardano network they run on, with the minimum version of
+/// the DMQ node of each Cardano network
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MithrilNetworks {
     networks: BTreeMap<CardanoNetwork, Vec<MithrilNetwork>>,
+    dmq_minimum_versions: BTreeMap<CardanoNetwork, String>,
 }
 
 /// A Mithril network, ie: `release-mainnet`
@@ -109,9 +111,13 @@ impl MithrilNetworks {
             .context("The Mithril networks file is not a valid JSON")?;
 
         let mut networks = BTreeMap::new();
+        let mut dmq_minimum_versions = BTreeMap::new();
         for (cardano_network_name, entry) in entries {
             let cardano_network = CardanoNetwork::from_name(&cardano_network_name)
                 .ok_or_else(|| anyhow!("Unknown Cardano network '{cardano_network_name}'"))?;
+            if let Some(version) = entry.dmq_minimum_version {
+                dmq_minimum_versions.insert(cardano_network, version);
+            }
             let mithril_networks = entry
                 .mithril_networks
                 .into_iter()
@@ -129,7 +135,10 @@ impl MithrilNetworks {
             networks.insert(cardano_network, mithril_networks);
         }
 
-        Ok(Self { networks })
+        Ok(Self {
+            networks,
+            dmq_minimum_versions,
+        })
     }
 
     /// Mithril networks running on the given Cardano network, in the order of `networks.json`
@@ -145,6 +154,11 @@ impl MithrilNetworks {
             Some(name) => networks.find(|network| network.name == name),
             None => networks.next(),
         }
+    }
+
+    /// Minimum version of the DMQ node on the given Cardano network, ie: `0.7.0.0`
+    pub fn dmq_minimum_version(&self, network: CardanoNetwork) -> Option<&str> {
+        self.dmq_minimum_versions.get(&network).map(String::as_str)
     }
 }
 
@@ -220,6 +234,7 @@ mod tests {
     const NETWORKS_JSON: &str = r#"{
         "preview": {
             "cardano-minimum-version": { "mithril-signer": "10.7.1" },
+            "dmq-minimum-version": "0.7.0.0",
             "mithril-networks": [
                 {
                     "pre-release-preview": {
@@ -401,6 +416,27 @@ mod tests {
         }
 
         #[test]
+        fn reads_the_dmq_minimum_version_of_a_cardano_network() {
+            let mithril_networks = mithril_networks();
+
+            assert_eq!(
+                Some("0.7.0.0"),
+                mithril_networks.dmq_minimum_version(CardanoNetwork::Preview)
+            );
+        }
+
+        #[test]
+        fn leaves_the_dmq_minimum_version_unknown_for_a_cardano_network_absent_from_networks_json()
+        {
+            let mithril_networks = mithril_networks();
+
+            assert_eq!(
+                None,
+                mithril_networks.dmq_minimum_version(CardanoNetwork::Mainnet)
+            );
+        }
+
+        #[test]
         fn fails_when_the_configuration_of_a_reader_declared_by_networks_json_is_not_given() {
             let mut readers_configuration = readers_configuration();
             readers_configuration
@@ -512,6 +548,23 @@ mod tests {
                 assert!(
                     !mithril_networks.running_on(cardano_network).is_empty(),
                     "Expected Mithril networks running on {}",
+                    cardano_network.name()
+                );
+            }
+        }
+
+        #[test]
+        fn embeds_the_dmq_minimum_version_of_networks_json() {
+            let mithril_networks = MithrilNetworks::embedded();
+
+            for cardano_network in [
+                CardanoNetwork::Mainnet,
+                CardanoNetwork::Preprod,
+                CardanoNetwork::Preview,
+            ] {
+                assert!(
+                    mithril_networks.dmq_minimum_version(cardano_network).is_some(),
+                    "Expected a DMQ minimum version on {}",
                     cardano_network.name()
                 );
             }
