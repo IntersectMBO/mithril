@@ -1,6 +1,7 @@
 COMPONENTS = demo/protocol-demo \
 			 internal/cardano-node/mithril-cardano-node-chain \
 			 internal/cardano-node/mithril-cardano-node-internal-database \
+			 internal/cardano-node/mithril-cardano-node-leios \
 			 internal/mithril-aggregator-client \
 			 internal/mithril-aggregator-discovery \
 			 internal/mithril-build-script \
