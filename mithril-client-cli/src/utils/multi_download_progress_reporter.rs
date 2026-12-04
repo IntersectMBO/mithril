@@ -6,6 +6,7 @@ use tokio::sync::RwLock;
 
 use super::{
     DownloadProgressReporter, DownloadProgressReporterParams, ProgressBarKind, ProgressOutputType,
+    format_simple_warning,
 };
 
 /// A progress reporter that can handle multiple downloads at once.
@@ -118,6 +119,19 @@ impl MultiDownloadProgressReporter {
         reporters.clear();
 
         self.main_reporter.finish(message);
+    }
+
+    /// Print a warning message without disrupting the progress bars.
+    pub fn print_warning(&self, message: &str) {
+        match self.output_type {
+            ProgressOutputType::Tty => {
+                let _ = self.parent_container.println(format_simple_warning(message, false));
+            }
+            ProgressOutputType::JsonReporter => {
+                eprintln!("{}", format_simple_warning(message, true));
+            }
+            ProgressOutputType::Hidden => {}
+        }
     }
 
     async fn get_child_bar(&self, name: &str) -> Option<DownloadProgressReporter> {

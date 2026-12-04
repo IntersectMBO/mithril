@@ -105,6 +105,21 @@ impl FeedbackReceiver for IndicatifFeedbackReceiver {
                         cardano_database_multi_pb.finish_child_bar("Ancillary").await;
                     }
                 }
+                MithrilEventCardanoDatabase::DownloadSourceDisabled {
+                    download_id: _,
+                    source,
+                } => {
+                    if let Some(cardano_database_multi_pb) =
+                        self.cardano_database_multi_pb.read().await.as_ref()
+                    {
+                        cardano_database_multi_pb.print_warning(&format!(
+                            "{source} download source disabled, the remaining files are downloaded from the other locations"
+                        ));
+                    }
+                }
+                _ => {
+                    // Events added to the library after this receiver are ignored
+                }
             },
             MithrilEvent::CertificateChainValidationStarted {
                 certificate_chain_validation_id: _,
@@ -153,6 +168,9 @@ impl FeedbackReceiver for IndicatifFeedbackReceiver {
             | MithrilEvent::SnapshotAncillaryDownloadProgress { .. }
             | MithrilEvent::SnapshotAncillaryDownloadCompleted { .. } => {
                 // Legacy v1 snapshot events are ignored after v1 backend decommission.
+            }
+            _ => {
+                // Events added to the library after this receiver are ignored
             }
         }
     }

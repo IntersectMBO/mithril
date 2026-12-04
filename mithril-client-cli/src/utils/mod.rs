@@ -51,7 +51,7 @@ pub(crate) fn print_simple_warning(message: &str, is_json_output_enabled: bool) 
     eprintln!("{}", format_simple_warning(message, is_json_output_enabled));
 }
 
-fn format_simple_warning(message: &str, is_json_output_enabled: bool) -> String {
+pub(crate) fn format_simple_warning(message: &str, is_json_output_enabled: bool) -> String {
     if is_json_output_enabled {
         serde_json::json!({ JSON_CAUTION_KEY: message }).to_string()
     } else {

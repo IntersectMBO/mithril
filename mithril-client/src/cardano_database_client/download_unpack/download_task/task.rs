@@ -84,7 +84,7 @@ impl DownloadTask {
                     if let Some(circuit_breaker) = &location_to_try.circuit_breaker
                         && e.is::<FileDownloaderUnreachable>()
                     {
-                        circuit_breaker.trigger();
+                        circuit_breaker.trigger().await;
                     }
 
                     slog::error!(
@@ -1101,6 +1101,8 @@ mod tests {
     }
 
     mod circuit_breaker {
+        use crate::common::test::Dummy;
+
         use super::*;
 
         #[tokio::test]
@@ -1131,7 +1133,7 @@ mod tests {
             let file_downloader = MockFileDownloaderBuilder::default()
                 .with_unreachable_downloader_failure("source")
                 .build();
-            let circuit_breaker = CircuitBreaker::new();
+            let circuit_breaker = CircuitBreaker::dummy();
             let mut download_task = immutable_download_task(
                 Arc::new(file_downloader),
                 &target_dir,
@@ -1151,7 +1153,7 @@ mod tests {
         async fn does_not_trigger_the_circuit_breaker_on_another_download_error() {
             let target_dir = temp_dir_create!();
             let file_downloader = MockFileDownloaderBuilder::default().with_failure().build();
-            let circuit_breaker = CircuitBreaker::new();
+            let circuit_breaker = CircuitBreaker::dummy();
             let mut download_task = immutable_download_task(
                 Arc::new(file_downloader),
                 &target_dir,
