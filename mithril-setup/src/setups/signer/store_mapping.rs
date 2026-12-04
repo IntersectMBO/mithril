@@ -3,10 +3,12 @@
 use std::path::Path;
 
 use crate::discovery::cardano::CardanoDiscovery;
-use crate::guessing::CardanoNetwork;
+use crate::guessing::{CardanoNetwork, SignerGuess};
 use crate::setups::signer::{
-    CARDANO_NODE_SOCKET_PATH, DB_DIRECTORY, KES_SECRET_KEY_PATH, NETWORK, NETWORK_MAGIC,
-    OPERATIONAL_CERTIFICATE_PATH,
+    AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
+    ENABLE_METRICS_SERVER, ERA_READER_ADAPTER_PARAMS, ERA_READER_ADAPTER_TYPE, KES_SECRET_KEY_PATH,
+    METRICS_SERVER_IP, NETWORK, NETWORK_MAGIC, OPERATIONAL_CERTIFICATE_PATH,
+    PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG, RUN_INTERVAL, STORE_RETENTION_LIMIT,
 };
 use crate::store::{Origin, Store};
 
@@ -51,6 +53,53 @@ pub fn network_from_store(store: &Store) -> Option<CardanoNetwork> {
         .and_then(|magic| magic.parse().ok())
         .map(CardanoNetwork::from_magic)
         .or_else(|| value(NETWORK).and_then(CardanoNetwork::from_name))
+}
+
+/// Store with the guessed values written as [Origin::Guessed] values
+///
+/// A guessed value is written only on a key that is unset or already guessed, so that the
+/// discovered and user values are kept. A value that can't be guessed leaves its key as is.
+pub fn apply_guess(mut store: Store, guess: &SignerGuess) -> Store {
+    let values = [
+        (AGGREGATOR_ENDPOINT, guess.aggregator_endpoint.clone()),
+        (
+            ERA_READER_ADAPTER_TYPE,
+            guess.era_reader_adapter_type.clone(),
+        ),
+        (
+            ERA_READER_ADAPTER_PARAMS,
+            guess.era_reader_adapter_params.clone(),
+        ),
+        (
+            PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
+            guess.protocol_configuration_reader_adapter_config.clone(),
+        ),
+        (
+            DATA_STORES_DIRECTORY,
+            Some(guess.data_stores_directory.clone()),
+        ),
+        (
+            STORE_RETENTION_LIMIT,
+            Some(guess.store_retention_limit.to_string()),
+        ),
+        (RUN_INTERVAL, Some(guess.run_interval.to_string())),
+        (
+            ENABLE_METRICS_SERVER,
+            Some(guess.enable_metrics_server.to_string()),
+        ),
+        (METRICS_SERVER_IP, Some(guess.metrics_server_ip.clone())),
+    ];
+
+    for (key, value) in values {
+        let replaceable = store.get(key).is_none_or(|entry| entry.origin == Origin::Guessed);
+        if let Some(value) = value
+            && replaceable
+        {
+            store.set(key, &value, Origin::Guessed);
+        }
+    }
+
+    store
 }
 
 #[cfg(test)]
@@ -189,5 +238,136 @@ mod tests {
                 "for {values:?}"
             );
         }
+    }
+
+    fn full_guess() -> SignerGuess {
+        SignerGuess {
+            aggregator_endpoint: Some("https://aggregator.example.com/aggregator".to_string()),
+            era_reader_adapter_type: Some("cardano-chain".to_string()),
+            era_reader_adapter_params: Some(r#"{"address":"addr_era"}"#.to_string()),
+            protocol_configuration_reader_adapter_config: Some(
+                r#"{"type":"cardano-chain"}"#.to_string(),
+            ),
+            data_stores_directory: "/opt/mithril/stores".to_string(),
+            store_retention_limit: 5,
+            run_interval: 60000,
+            enable_metrics_server: true,
+            metrics_server_ip: "0.0.0.0".to_string(),
+        }
+    }
+
+    fn guessed(value: &str) -> Option<Entry> {
+        Some(Entry {
+            value: value.to_string(),
+            origin: Origin::Guessed,
+        })
+    }
+
+    #[test]
+    fn sets_guessed_values_on_unset_keys() {
+        let store = apply_guess(Store::default(), &full_guess());
+
+        for (key, value) in [
+            (
+                AGGREGATOR_ENDPOINT,
+                "https://aggregator.example.com/aggregator",
+            ),
+            (ERA_READER_ADAPTER_TYPE, "cardano-chain"),
+            (ERA_READER_ADAPTER_PARAMS, r#"{"address":"addr_era"}"#),
+            (
+                PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
+                r#"{"type":"cardano-chain"}"#,
+            ),
+            (DATA_STORES_DIRECTORY, "/opt/mithril/stores"),
+            (STORE_RETENTION_LIMIT, "5"),
+            (RUN_INTERVAL, "60000"),
+            (ENABLE_METRICS_SERVER, "true"),
+            (METRICS_SERVER_IP, "0.0.0.0"),
+        ] {
+            assert_eq!(guessed(value), store.get(key).cloned(), "for {key}");
+        }
+    }
+
+    #[test]
+    fn leaves_none_values_unset() {
+        let store = apply_guess(
+            Store::default(),
+            &SignerGuess {
+                aggregator_endpoint: None,
+                era_reader_adapter_type: None,
+                era_reader_adapter_params: None,
+                protocol_configuration_reader_adapter_config: None,
+                ..full_guess()
+            },
+        );
+
+        for key in [
+            AGGREGATOR_ENDPOINT,
+            ERA_READER_ADAPTER_TYPE,
+            ERA_READER_ADAPTER_PARAMS,
+            PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
+        ] {
+            assert_eq!(None, store.get(key), "for {key}");
+        }
+        assert_eq!(guessed("60000"), store.get(RUN_INTERVAL).cloned());
+    }
+
+    #[test]
+    fn replaces_previously_guessed_values() {
+        let mut store = Store::default();
+        store.set(RUN_INTERVAL, "20000", Origin::Guessed);
+
+        let store = apply_guess(store, &full_guess());
+
+        assert_eq!(guessed("60000"), store.get(RUN_INTERVAL).cloned());
+    }
+
+    #[test]
+    fn keeps_user_values() {
+        let mut store = Store::default();
+        store.set(
+            AGGREGATOR_ENDPOINT,
+            "https://my-aggregator.example.com",
+            Origin::User,
+        );
+
+        let store = apply_guess(store, &full_guess());
+
+        assert_eq!(
+            Some(Entry {
+                value: "https://my-aggregator.example.com".to_string(),
+                origin: Origin::User,
+            }),
+            store.get(AGGREGATOR_ENDPOINT).cloned()
+        );
+        assert_eq!(guessed("60000"), store.get(RUN_INTERVAL).cloned());
+    }
+
+    #[test]
+    fn keeps_discovered_values() {
+        let mut store = Store::default();
+        store.set(DATA_STORES_DIRECTORY, "/data/mithril", Origin::Discovered);
+
+        let store = apply_guess(store, &full_guess());
+
+        assert_eq!(
+            discovered("/data/mithril"),
+            store.get(DATA_STORES_DIRECTORY).cloned()
+        );
+        assert_eq!(guessed("60000"), store.get(RUN_INTERVAL).cloned());
+    }
+
+    #[test]
+    fn guessed_keys_all_belong_to_the_signer_schema() {
+        let store = apply_guess(Store::default(), &full_guess());
+
+        let mut schema_only = Store::default();
+        for spec in signer_schema() {
+            if let Some(entry) = store.get(spec.key) {
+                schema_only.set(spec.key, &entry.value, entry.origin);
+            }
+        }
+
+        assert_eq!(schema_only, store);
     }
 }
