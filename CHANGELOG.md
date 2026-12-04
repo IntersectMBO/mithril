@@ -17,6 +17,10 @@ As a minor extension, we have adopted a slightly different versioning convention
 
 - The Mithril aggregator creates the missing immutable files archives at startup, instead of during the next Cardano database snapshot creation. Note: this is only done if the `CardanoDatabase` signed entity is enabled in its configuration, and the Cardano database is not certified while the archives are being created.
 
+- New metrics in the Mithril aggregator:
+  - `mithril_aggregator_cardano_db_immutables_upload_total_failed_since_startup`: number of failed upload attempts of the immutable files archives, by location type.
+  - `mithril_aggregator_artifact_total_failed_since_startup`: number of artifact creation tasks that returned an error, by signed entity type.
+
 - New `dev-dijkstranet` Mithril network in the infrastructure, on the Cardano Dijkstranet test network with Cardano node `11.2`:
   - The block producers of the signers run in Praos mode and trust their relay, so that they sync from an empty database.
   - The test stake pools are registered with a BLS key in the Dijkstra era.
@@ -44,6 +48,7 @@ As a minor extension, we have adopted a slightly different versioning convention
     - New `--ipfs-managed-node` option of the `cardano-db download` command of the Mithril client CLI to download through a Kubo node run by the client for the duration of the download, with the Kubo release downloaded from GitHub and cached on first use.
     - The Mithril client library and CLI retry with increasing timeouts when the Kubo node is slow to find a file, and report when IPFS is disabled for the remaining files with the new `DownloadSourceDisabled` feedback event of the library and a warning in the CLI.
     - When the Mithril aggregator re-creates immutable files archives (e.g. after clearing their cache), it uploads them to IPFS again and unpins the previous ones so they can be garbage collected.
+    - The Mithril aggregator retries the creation and the listing of the immutable files directory in IPFS, and allows up to 3 minutes for each listing attempt, as it is slow on a Kubo node with a cold cache.
   - The SNARK proof systems are enabled by default in the Mithril nodes, client and libraries. Only `mithril-stm` and `mithril-common` can still leave them out with `--no-default-features`.
   - Mithril setup:
     - The `signer` command of the Mithril setup runs a minimal setup orchestrator, which discovers, reviews in an interactive terminal table, validates and saves the signer configuration values.

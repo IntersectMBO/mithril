@@ -427,6 +427,7 @@ impl DependenciesBuilder {
             immutable_dir,
             self.build_cardano_database_immutable_uploaders().await?,
             self.get_snapshotter().await?,
+            self.get_metrics_service().await?,
             self.root_logger(),
         )?;
 

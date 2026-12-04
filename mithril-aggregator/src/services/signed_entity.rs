@@ -349,7 +349,14 @@ impl SignedEntityService for MithrilSignedEntityService {
 
             result.with_context(|| format!(
                 "Signed Entity Service can not store signed entity with type: '{signed_entity_type}'"
-            ))?.inspect_err(|e| warn!(service.logger, "Error while creating artifact"; "error" => ?e))
+            ))?.inspect_err(|e| {
+                warn!(service.logger, "Error while creating artifact"; "error" => ?e);
+                let label = SignedEntityTypeDiscriminants::from(&signed_entity_type);
+                service
+                    .metrics_service
+                    .get_artifact_total_failed_since_startup()
+                    .increment(&[label.as_ref()]);
+            })
         }))
     }
 
@@ -1213,5 +1220,62 @@ mod tests {
                 &signed_entity_type,
             )
         );
+    }
+
+    #[tokio::test]
+    async fn metrics_failure_counter_is_incremented_when_compute_artifact_error() {
+        let signed_entity_service = {
+            let mut mock_container = MockDependencyInjector::new();
+            mock_container
+                .mock_mithril_stake_distribution_artifact_builder
+                .expect_compute_artifact()
+                .returning(|_, _| Err(anyhow!("Error while computing artifact")));
+
+            mock_container.build_artifact_builder_service()
+        };
+
+        let task = signed_entity_service
+            .create_artifact(
+                SignedEntityType::MithrilStakeDistribution(Epoch(7)),
+                &fake_data::certificate("hash".to_string()),
+            )
+            .await
+            .unwrap();
+        task.await.unwrap().expect_err("Artifact creation should fail");
+
+        let failures_counter = signed_entity_service
+            .metrics_service
+            .get_artifact_total_failed_since_startup();
+        assert_eq!(1, failures_counter.get(&["MithrilStakeDistribution"]));
+    }
+
+    #[tokio::test]
+    async fn metrics_failure_counter_is_incremented_when_store_signed_entity_error() {
+        let signed_entity_service = {
+            let mut mock_container = MockDependencyInjector::new();
+            mock_container
+                .mock_stake_distribution_processing(create_stake_distribution(Epoch(7), 5));
+            mock_container.mock_signed_entity_storer.checkpoint();
+            mock_container
+                .mock_signed_entity_storer
+                .expect_store_signed_entity()
+                .returning(|_| Err(anyhow!("Error while storing signed entity")));
+
+            mock_container.build_artifact_builder_service()
+        };
+
+        let task = signed_entity_service
+            .create_artifact(
+                SignedEntityType::MithrilStakeDistribution(Epoch(7)),
+                &fake_data::certificate("hash".to_string()),
+            )
+            .await
+            .unwrap();
+        task.await.unwrap().expect_err("Artifact creation should fail");
+
+        let failures_counter = signed_entity_service
+            .metrics_service
+            .get_artifact_total_failed_since_startup();
+        assert_eq!(1, failures_counter.get(&["MithrilStakeDistribution"]));
     }
 }

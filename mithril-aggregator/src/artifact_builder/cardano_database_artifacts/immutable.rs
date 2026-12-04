@@ -18,7 +18,7 @@ use mithril_common::{
 };
 
 use crate::{
-    DumbUploader, FileUploader,
+    DumbUploader, FileUploader, MetricsService,
     file_uploaders::{CloudUploader, IpfsUploader, LocalUploader},
     services::{ImmutablesArchivesCreator, Snapshotter},
 };
@@ -52,6 +52,9 @@ pub trait ImmutableFilesUploader: Send + Sync {
     async fn discard_remote_archive(&self, _archive_path: &Path) -> StdResult<()> {
         Ok(())
     }
+
+    /// Type of the locations returned by this uploader, used to label its metrics.
+    fn location_type(&self) -> &'static str;
 }
 
 #[derive(Debug)]
@@ -83,6 +86,10 @@ impl ImmutableFilesUploader for DumbUploader {
             compression_algorithm,
         })
     }
+
+    fn location_type(&self) -> &'static str {
+        "cloud_storage"
+    }
 }
 
 #[async_trait]
@@ -108,6 +115,10 @@ impl ImmutableFilesUploader for LocalUploader {
             compression_algorithm,
         })
     }
+
+    fn location_type(&self) -> &'static str {
+        "cloud_storage"
+    }
 }
 
 #[async_trait]
@@ -129,6 +140,10 @@ impl ImmutableFilesUploader for IpfsUploader {
 
     async fn discard_remote_archive(&self, archive_path: &Path) -> StdResult<()> {
         self.discard_file(archive_path).await
+    }
+
+    fn location_type(&self) -> &'static str {
+        "ipfs"
     }
 }
 
@@ -156,12 +171,17 @@ impl ImmutableFilesUploader for CloudUploader {
             compression_algorithm,
         })
     }
+
+    fn location_type(&self) -> &'static str {
+        "cloud_storage"
+    }
 }
 
 pub struct ImmutableArtifactBuilder {
     immutables_storage_dir: PathBuf,
     uploaders: Vec<Arc<dyn ImmutableFilesUploader>>,
     snapshotter: Arc<dyn Snapshotter>,
+    metrics_service: Arc<MetricsService>,
     logger: Logger,
 }
 
@@ -170,6 +190,7 @@ impl ImmutableArtifactBuilder {
         immutables_storage_dir: PathBuf,
         uploaders: Vec<Arc<dyn ImmutableFilesUploader>>,
         snapshotter: Arc<dyn Snapshotter>,
+        metrics_service: Arc<MetricsService>,
         logger: Logger,
     ) -> StdResult<Self> {
         if uploaders.is_empty() {
@@ -191,6 +212,7 @@ impl ImmutableArtifactBuilder {
             immutables_storage_dir,
             uploaders,
             snapshotter,
+            metrics_service,
             logger: logger.new_with_component_name::<Self>(),
         })
     }
@@ -293,8 +315,11 @@ impl ImmutableArtifactBuilder {
                 Err(e) => {
                     error!(
                         self.logger, "Failed to upload immutable archive";
-                        "error" => ?e
+                        "location_type" => uploader.location_type(), "error" => ?e
                     );
+                    self.metrics_service
+                        .get_cardano_database_immutables_upload_total_failed_since_startup()
+                        .increment(&[uploader.location_type()]);
                 }
             }
         }
@@ -355,6 +380,23 @@ mod tests {
 
     use super::*;
 
+    impl ImmutableArtifactBuilder {
+        pub(crate) fn new_for_test(
+            immutables_storage_dir: PathBuf,
+            uploaders: Vec<Arc<dyn ImmutableFilesUploader>>,
+            snapshotter: Arc<dyn Snapshotter>,
+        ) -> Self {
+            Self::new(
+                immutables_storage_dir,
+                uploaders,
+                snapshotter,
+                Arc::new(MetricsService::new(TestLogger::stdout()).unwrap()),
+                TestLogger::stdout(),
+            )
+            .unwrap()
+        }
+    }
+
     const DUMMY_CARDANO_NODE_VERSION: Version = Version::new(1, 2, 3);
 
     fn fake_uploader(
@@ -386,10 +428,17 @@ mod tests {
     }
 
     fn fake_uploader_returning_error() -> MockImmutableFilesUploader {
+        fake_uploader_of_location_type_returning_error("cloud_storage")
+    }
+
+    fn fake_uploader_of_location_type_returning_error(
+        location_type: &'static str,
+    ) -> MockImmutableFilesUploader {
         let mut uploader = MockImmutableFilesUploader::new();
         uploader
             .expect_batch_upload()
             .return_once(|_, _| Err(anyhow!("Failure while uploading...")));
+        uploader.expect_location_type().return_const(location_type);
 
         uploader
     }
@@ -448,13 +497,11 @@ mod tests {
             Some(CompressionAlgorithm::Zstandard),
         );
 
-        let builder = ImmutableArtifactBuilder::new(
+        let builder = ImmutableArtifactBuilder::new_for_test(
             work_dir,
             vec![Arc::new(uploader)],
             Arc::new(snapshotter),
-            TestLogger::stdout(),
-        )
-        .unwrap();
+        );
 
         let upload = builder.upload(2).await.unwrap();
 
@@ -476,13 +523,11 @@ mod tests {
 
         assert!(!immutable_storage_dir.exists());
 
-        ImmutableArtifactBuilder::new(
+        ImmutableArtifactBuilder::new_for_test(
             immutable_storage_dir.clone(),
             vec![Arc::new(DumbUploader::default())],
             Arc::new(DumbSnapshotter::default()),
-            TestLogger::stdout(),
-        )
-        .unwrap();
+        );
 
         assert!(immutable_storage_dir.exists());
     }
@@ -495,13 +540,11 @@ mod tests {
         let existing_file_path = immutable_storage_dir.join("file.txt");
         create_fake_file(&existing_file_path, "existing file content");
 
-        ImmutableArtifactBuilder::new(
+        ImmutableArtifactBuilder::new_for_test(
             immutable_storage_dir,
             vec![Arc::new(DumbUploader::default())],
             Arc::new(DumbSnapshotter::default()),
-            TestLogger::stdout(),
-        )
-        .unwrap();
+        );
 
         assert_file_content!(existing_file_path, "existing file content");
     }
@@ -532,15 +575,13 @@ mod tests {
             )
             .unwrap();
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 work_dir.clone(),
                 vec![MockBuilder::<MockImmutableFilesUploader>::configure(|mock| {
                     mock.expect_discard_remote_archive().returning(|_| Ok(()));
                 })],
                 Arc::new(snapshotter),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             let (archive_paths, _) = builder
                 .immutable_archives_paths_creating_the_missing_ones(2)
@@ -581,13 +622,11 @@ mod tests {
             )
             .unwrap();
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 work_dir,
                 vec![Arc::new(MockImmutableFilesUploader::new())],
                 Arc::new(snapshotter),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             builder
                 .immutable_archives_paths_creating_the_missing_ones(2)
@@ -616,13 +655,11 @@ mod tests {
             )
             .unwrap();
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 work_dir,
                 vec![Arc::new(MockImmutableFilesUploader::new())],
                 Arc::new(snapshotter),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             builder
                 .immutable_archives_paths_creating_the_missing_ones(3)
@@ -649,13 +686,11 @@ mod tests {
             )
             .unwrap();
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 work_dir,
                 vec![Arc::new(MockImmutableFilesUploader::new())],
                 Arc::new(snapshotter),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             builder
                 .immutable_archives_paths_creating_the_missing_ones(3)
@@ -668,13 +703,11 @@ mod tests {
             let work_dir = get_builder_work_dir("retrieve_existing_snapshot_archive(");
             let file_name = "whatever.txt";
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 work_dir.clone(),
                 vec![Arc::new(MockImmutableFilesUploader::new())],
                 Arc::new(MockSnapshotter::new()),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             assert_eq!(builder.retrieve_existing_snapshot_archive(file_name), None);
 
@@ -710,15 +743,13 @@ mod tests {
             create_fake_file(&work_dir.join("00001.tar.zst"), "00001 content");
             create_fake_file(&work_dir.join("00002.tar.zst"), "00002 content");
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 work_dir.clone(),
                 vec![MockBuilder::<MockImmutableFilesUploader>::configure(|mock| {
                     mock.expect_discard_remote_archive().returning(|_| Ok(()));
                 })],
                 Arc::new(snapshotter),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             let (archive_paths, _) = builder
                 .immutable_archives_paths_creating_the_missing_ones(3)
@@ -768,16 +799,14 @@ mod tests {
                         .once();
                 })
             };
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 work_dir.clone(),
                 vec![
                     uploader_discarding(work_dir.join("00001.tar.zst")),
                     uploader_discarding(work_dir.join("00001.tar.zst")),
                 ],
                 Arc::new(snapshotter),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             builder
                 .immutable_archives_paths_creating_the_missing_ones(1)
@@ -803,7 +832,7 @@ mod tests {
             )
             .unwrap();
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 work_dir.clone(),
                 vec![MockBuilder::<MockImmutableFilesUploader>::configure(|mock| {
                     mock.expect_discard_remote_archive()
@@ -817,9 +846,7 @@ mod tests {
                         .once();
                 })],
                 Arc::new(snapshotter),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             builder
                 .immutable_archives_paths_creating_the_missing_ones(0)
@@ -852,13 +879,14 @@ mod tests {
                     .returning(|_| Err(anyhow!("Failure while discarding...")));
             });
             let (logger, log_inspector) = TestLogger::memory();
-            let builder = ImmutableArtifactBuilder::new(
-                work_dir.clone(),
-                vec![uploader],
-                Arc::new(snapshotter),
+            let builder = ImmutableArtifactBuilder {
                 logger,
-            )
-            .unwrap();
+                ..ImmutableArtifactBuilder::new_for_test(
+                    work_dir.clone(),
+                    vec![uploader],
+                    Arc::new(snapshotter),
+                )
+            };
 
             let (archive_paths, _) = builder
                 .immutable_archives_paths_creating_the_missing_ones(0)
@@ -883,13 +911,11 @@ mod tests {
             create_fake_file(&work_dir.join("00002.tar.zst"), "00002 content");
             create_fake_file(&work_dir.join("00003.tar.zst"), "00003 content");
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 work_dir.clone(),
                 vec![Arc::new(MockImmutableFilesUploader::new())],
                 Arc::new(snapshotter),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             let (archive_paths, _) = builder
                 .immutable_archives_paths_creating_the_missing_ones(3)
@@ -919,6 +945,7 @@ mod tests {
                 get_builder_work_dir("create_immutable_builder_should_error_when_no_uploader"),
                 vec![],
                 Arc::new(DumbSnapshotter::default()),
+                Arc::new(MetricsService::new(TestLogger::stdout()).unwrap()),
                 TestLogger::stdout(),
             );
 
@@ -932,14 +959,16 @@ mod tests {
             uploader
                 .expect_batch_upload()
                 .return_once(|_, _| Err(anyhow!("Failure while uploading...")));
+            uploader.expect_location_type().return_const("cloud_storage");
 
-            let builder = ImmutableArtifactBuilder::new(
-                get_builder_work_dir("upload_immutable_archives_should_log_upload_errors"),
-                vec![Arc::new(uploader)],
-                Arc::new(MockSnapshotter::new()),
+            let builder = ImmutableArtifactBuilder {
                 logger,
-            )
-            .unwrap();
+                ..ImmutableArtifactBuilder::new_for_test(
+                    get_builder_work_dir("upload_immutable_archives_should_log_upload_errors"),
+                    vec![Arc::new(uploader)],
+                    Arc::new(MockSnapshotter::new()),
+                )
+            };
 
             let _ = builder
                 .upload_immutable_archives(
@@ -956,13 +985,11 @@ mod tests {
             let uploaders: Vec<Arc<dyn ImmutableFilesUploader>> =
                 vec![Arc::new(fake_uploader_returning_error())];
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 get_builder_work_dir("upload_immutable_archives_should_error_when_no_location"),
                 uploaders,
                 Arc::new(MockSnapshotter::new()),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             let result = builder
                 .upload_immutable_archives(
@@ -989,15 +1016,13 @@ mod tests {
                 Arc::new(fake_uploader_returning_error()),
             ];
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 get_builder_work_dir(
                     "upload_immutable_archives_should_return_location_even_with_uploaders_errors",
                 ),
                 uploaders,
                 Arc::new(MockSnapshotter::new()),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             let archive_paths = builder
                 .upload_immutable_archives(
@@ -1017,6 +1042,39 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn upload_immutable_archives_should_count_uploaders_failures_by_location_type() {
+            let uploaders: Vec<Arc<dyn ImmutableFilesUploader>> = vec![
+                Arc::new(fake_uploader_of_location_type_returning_error("ipfs")),
+                Arc::new(fake_uploader(
+                    vec!["01.tar.zst"],
+                    "archive.tar.zst",
+                    Some(CompressionAlgorithm::Zstandard),
+                )),
+            ];
+            let builder = ImmutableArtifactBuilder::new_for_test(
+                get_builder_work_dir(
+                    "upload_immutable_archives_should_count_uploaders_failures_by_location_type",
+                ),
+                uploaders,
+                Arc::new(MockSnapshotter::new()),
+            );
+
+            builder
+                .upload_immutable_archives(
+                    &[PathBuf::from("01.tar.zst")],
+                    CompressionAlgorithm::Zstandard,
+                )
+                .await
+                .unwrap();
+
+            let failures_counter = builder
+                .metrics_service
+                .get_cardano_database_immutables_upload_total_failed_since_startup();
+            assert_eq!(1, failures_counter.get(&["ipfs"]));
+            assert_eq!(0, failures_counter.get(&["cloud_storage"]));
+        }
+
+        #[tokio::test]
         async fn upload_immutable_archives_should_return_all_uploaders_returned_locations() {
             let uploaders: Vec<Arc<dyn ImmutableFilesUploader>> = vec![
                 Arc::new(fake_uploader(
@@ -1031,15 +1089,13 @@ mod tests {
                 )),
             ];
 
-            let builder = ImmutableArtifactBuilder::new(
+            let builder = ImmutableArtifactBuilder::new_for_test(
                 get_builder_work_dir(
                     "upload_immutable_archives_should_return_all_uploaders_returned_locations",
                 ),
                 uploaders,
                 Arc::new(MockSnapshotter::new()),
-                TestLogger::stdout(),
-            )
-            .unwrap();
+            );
 
             let archive_paths = builder
                 .upload_immutable_archives(
