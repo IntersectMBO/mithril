@@ -21,7 +21,7 @@ impl SignerCommand {
 
         let user_interface = TuiUserInterface::new(signer_schema(), SIGNER_SETUP_RESULT);
 
-        match run(&SignerEffectHandler, &user_interface)
+        match run(&SignerEffectHandler::host(), &user_interface)
             .await
             .map_err(|reason| anyhow!(reason))?
         {

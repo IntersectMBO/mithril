@@ -43,31 +43,11 @@ pub fn discovered_store(discovery: &CardanoDiscovery) -> Store {
 mod tests {
     use std::path::PathBuf;
 
-    use crate::discovery::cardano::{NodeInstance, NodeRole};
     use crate::guessing::CardanoNetwork;
     use crate::setups::signer::signer_schema;
     use crate::store::Entry;
 
     use super::*;
-
-    fn empty_discovery() -> CardanoDiscovery {
-        CardanoDiscovery {
-            node: NodeInstance { pid: 1 },
-            role: NodeRole::BlockProducer,
-            socket_path: None,
-            database_dir: None,
-            config_file: None,
-            topology_file: None,
-            shelley_genesis_file: None,
-            network: None,
-            pool_peers: vec![],
-            kes_key_path: None,
-            operational_certificate_path: None,
-            kes_agent_socket: None,
-            bulk_credentials_file: None,
-            service_user: None,
-        }
-    }
 
     fn discovered(value: &str) -> Option<Entry> {
         Some(Entry {
@@ -81,7 +61,7 @@ mod tests {
         let store = discovered_store(&CardanoDiscovery {
             socket_path: Some(PathBuf::from("/ipc/node.socket")),
             database_dir: Some(PathBuf::from("/cardano/db")),
-            ..empty_discovery()
+            ..CardanoDiscovery::dummy()
         });
 
         assert_eq!(
@@ -95,7 +75,7 @@ mod tests {
     fn maps_the_network_name_and_magic() {
         let store = discovered_store(&CardanoDiscovery {
             network: Some(CardanoNetwork::Preview),
-            ..empty_discovery()
+            ..CardanoDiscovery::dummy()
         });
 
         assert_eq!(discovered("preview"), store.get(NETWORK).cloned());
@@ -107,7 +87,7 @@ mod tests {
         let store = discovered_store(&CardanoDiscovery {
             kes_key_path: Some(PathBuf::from("/cardano/keys/kes.skey")),
             operational_certificate_path: Some(PathBuf::from("/cardano/keys/node.cert")),
-            ..empty_discovery()
+            ..CardanoDiscovery::dummy()
         });
 
         assert_eq!(
@@ -128,7 +108,7 @@ mod tests {
             network: Some(CardanoNetwork::Preview),
             kes_key_path: Some(PathBuf::from("/cardano/keys/kes.skey")),
             operational_certificate_path: Some(PathBuf::from("/cardano/keys/node.cert")),
-            ..empty_discovery()
+            ..CardanoDiscovery::dummy()
         });
 
         let mut schema_only = Store::default();
@@ -143,7 +123,7 @@ mod tests {
 
     #[test]
     fn leaves_undiscovered_facts_unset() {
-        let store = discovered_store(&empty_discovery());
+        let store = discovered_store(&CardanoDiscovery::dummy());
 
         assert_eq!(Store::default(), store);
     }
