@@ -258,13 +258,11 @@ mod tests {
                 .expect_discard_remote_archive()
                 .returning(|_| Ok(()));
 
-            ImmutableArtifactBuilder::new(
+            ImmutableArtifactBuilder::new_for_test(
                 cardano_db.get_immutable_dir().to_path_buf(),
                 vec![Arc::new(immutable_uploader)],
                 snapshotter,
-                TestLogger::stdout(),
             )
-            .unwrap()
         };
 
         let digest_artifact_builder = {
