@@ -4,5 +4,7 @@
 //! writing them is left to the setups.
 
 mod environment_file;
+mod script_template;
 
 pub use environment_file::*;
+pub use script_template::*;
