@@ -10,6 +10,7 @@ static CLIENT_ORIGIN_TAG_LABEL: &str = "origin_tag";
 static SIGNER_REGISTRATION_ORIGIN_TAG_LABEL: &str = "origin_tag";
 static SIGNER_SIGNATURE_ORIGIN_TAG_LABEL: &str = "origin_tag";
 static CLIENT_TYPE_LABEL: &str = "client_type";
+static IMMUTABLES_LOCATION_TYPE_LABEL: &str = "location_type";
 
 build_metrics_service!(
     MetricsService,
@@ -121,6 +122,11 @@ build_metrics_service!(
     artifact_cardano_database_total_produced_since_startup:MetricCounter(
         "mithril_aggregator_artifact_cardano_database_total_produced_since_startup",
         "Number of Cardano database artifacts produced since startup on a Mithril aggregator node"
+    ),
+    cardano_database_immutables_upload_total_failed_since_startup:MetricCounterWithLabels(
+        "mithril_aggregator_cardano_db_immutables_upload_total_failed_since_startup",
+        "Number of failed upload attempts of the Cardano immutable files archives per location type since startup on a Mithril aggregator node",
+        &[IMMUTABLES_LOCATION_TYPE_LABEL]
     ),
     artifact_mithril_stake_distribution_total_produced_since_startup:MetricCounter(
         "mithril_aggregator_artifact_mithril_stake_distribution_total_produced_since_startup",

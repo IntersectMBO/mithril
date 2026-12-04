@@ -52,6 +52,9 @@ pub trait ImmutableFilesUploader: Send + Sync {
     async fn discard_remote_archive(&self, _archive_path: &Path) -> StdResult<()> {
         Ok(())
     }
+
+    /// Type of the locations returned by this uploader, used to label its metrics.
+    fn location_type(&self) -> &'static str;
 }
 
 #[derive(Debug)]
@@ -83,6 +86,10 @@ impl ImmutableFilesUploader for DumbUploader {
             compression_algorithm,
         })
     }
+
+    fn location_type(&self) -> &'static str {
+        "cloud_storage"
+    }
 }
 
 #[async_trait]
@@ -108,6 +115,10 @@ impl ImmutableFilesUploader for LocalUploader {
             compression_algorithm,
         })
     }
+
+    fn location_type(&self) -> &'static str {
+        "cloud_storage"
+    }
 }
 
 #[async_trait]
@@ -129,6 +140,10 @@ impl ImmutableFilesUploader for IpfsUploader {
 
     async fn discard_remote_archive(&self, archive_path: &Path) -> StdResult<()> {
         self.discard_file(archive_path).await
+    }
+
+    fn location_type(&self) -> &'static str {
+        "ipfs"
     }
 }
 
@@ -155,6 +170,10 @@ impl ImmutableFilesUploader for CloudUploader {
             uri: MultiFilesUri::Template(template_uri),
             compression_algorithm,
         })
+    }
+
+    fn location_type(&self) -> &'static str {
+        "cloud_storage"
     }
 }
 
@@ -296,8 +315,11 @@ impl ImmutableArtifactBuilder {
                 Err(e) => {
                     error!(
                         self.logger, "Failed to upload immutable archive";
-                        "error" => ?e
+                        "location_type" => uploader.location_type(), "error" => ?e
                     );
+                    self.metrics_service
+                        .get_cardano_database_immutables_upload_total_failed_since_startup()
+                        .increment(&[uploader.location_type()]);
                 }
             }
         }
@@ -406,10 +428,17 @@ mod tests {
     }
 
     fn fake_uploader_returning_error() -> MockImmutableFilesUploader {
+        fake_uploader_of_location_type_returning_error("cloud_storage")
+    }
+
+    fn fake_uploader_of_location_type_returning_error(
+        location_type: &'static str,
+    ) -> MockImmutableFilesUploader {
         let mut uploader = MockImmutableFilesUploader::new();
         uploader
             .expect_batch_upload()
             .return_once(|_, _| Err(anyhow!("Failure while uploading...")));
+        uploader.expect_location_type().return_const(location_type);
 
         uploader
     }
@@ -930,6 +959,7 @@ mod tests {
             uploader
                 .expect_batch_upload()
                 .return_once(|_, _| Err(anyhow!("Failure while uploading...")));
+            uploader.expect_location_type().return_const("cloud_storage");
 
             let builder = ImmutableArtifactBuilder {
                 logger,
@@ -1009,6 +1039,39 @@ mod tests {
                     compression_algorithm: Some(CompressionAlgorithm::Zstandard),
                 }],
             )
+        }
+
+        #[tokio::test]
+        async fn upload_immutable_archives_should_count_uploaders_failures_by_location_type() {
+            let uploaders: Vec<Arc<dyn ImmutableFilesUploader>> = vec![
+                Arc::new(fake_uploader_of_location_type_returning_error("ipfs")),
+                Arc::new(fake_uploader(
+                    vec!["01.tar.zst"],
+                    "archive.tar.zst",
+                    Some(CompressionAlgorithm::Zstandard),
+                )),
+            ];
+            let builder = ImmutableArtifactBuilder::new_for_test(
+                get_builder_work_dir(
+                    "upload_immutable_archives_should_count_uploaders_failures_by_location_type",
+                ),
+                uploaders,
+                Arc::new(MockSnapshotter::new()),
+            );
+
+            builder
+                .upload_immutable_archives(
+                    &[PathBuf::from("01.tar.zst")],
+                    CompressionAlgorithm::Zstandard,
+                )
+                .await
+                .unwrap();
+
+            let failures_counter = builder
+                .metrics_service
+                .get_cardano_database_immutables_upload_total_failed_since_startup();
+            assert_eq!(1, failures_counter.get(&["ipfs"]));
+            assert_eq!(0, failures_counter.get(&["cloud_storage"]));
         }
 
         #[tokio::test]
