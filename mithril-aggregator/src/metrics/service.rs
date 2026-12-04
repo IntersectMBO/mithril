@@ -11,6 +11,7 @@ static SIGNER_REGISTRATION_ORIGIN_TAG_LABEL: &str = "origin_tag";
 static SIGNER_SIGNATURE_ORIGIN_TAG_LABEL: &str = "origin_tag";
 static CLIENT_TYPE_LABEL: &str = "client_type";
 static IMMUTABLES_LOCATION_TYPE_LABEL: &str = "location_type";
+static SIGNED_ENTITY_TYPE_LABEL: &str = "signed_entity_type";
 
 build_metrics_service!(
     MetricsService,
@@ -143,6 +144,11 @@ build_metrics_service!(
     artifact_cardano_blocks_transactions_total_produced_since_startup:MetricCounter(
         "mithril_aggregator_artifact_cardano_blocks_transactions_total_produced_since_startup",
         "Number of Cardano blocks transactions artifacts produced since startup on a Mithril aggregator node"
+    ),
+    artifact_total_failed_since_startup:MetricCounterWithLabels(
+        "mithril_aggregator_artifact_total_failed_since_startup",
+        "Number of artifact creation tasks that returned an error by signed entity type since startup on a Mithril aggregator node",
+        &[SIGNED_ENTITY_TYPE_LABEL]
     ),
     runtime_cycle_success_since_startup:MetricCounter(
         "mithril_aggregator_runtime_cycle_success_since_startup",

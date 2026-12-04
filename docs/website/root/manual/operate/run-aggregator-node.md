@@ -568,6 +568,7 @@ The Mithril aggregator node can expose basic metrics on a Prometheus endpoint, w
 | **mithril_aggregator_artifact_mithril_stake_distribution_total_produced_since_startup**      | Number of Mithril stake distribution artifacts produced since startup on a Mithril aggregator node                                    |
 | **mithril_aggregator_artifact_cardano_stake_distribution_total_produced_since_startup**      | Number of Cardano stake distribution artifacts produced since startup on a Mithril aggregator node                                    |
 | **mithril_aggregator_artifact_cardano_transaction_total_produced_since_startup**             | Number of Cardano transaction artifacts produced since startup on a Mithril aggregator node                                           |
+| **mithril_aggregator_artifact_total_failed_since_startup**                                   | Number of artifact creation tasks that returned an error by signed entity type since startup on a Mithril aggregator node             |
 | **mithril_aggregator_runtime_cycle_success_since_startup**                                   | Number of successful runtime cycles since startup on a Mithril aggregator                                                             |
 | **mithril_aggregator_runtime_cycle_total_since_startup**                                     | Number of runtime cycles since startup on a Mithril aggregator                                                                        |
 
