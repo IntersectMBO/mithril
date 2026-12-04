@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use crate::discovery::cardano::CardanoDiscovery;
+use crate::guessing::CardanoNetwork;
 use crate::setups::signer::{
     CARDANO_NODE_SOCKET_PATH, DB_DIRECTORY, KES_SECRET_KEY_PATH, NETWORK, NETWORK_MAGIC,
     OPERATIONAL_CERTIFICATE_PATH,
@@ -39,11 +40,23 @@ pub fn discovered_store(discovery: &CardanoDiscovery) -> Store {
     store
 }
 
+/// Cardano network of the store, read from its network magic, or from its network name when the
+/// magic is not set or is not a number
+///
+/// `None` when neither gives a network, ie: a `private` network without its magic.
+pub fn network_from_store(store: &Store) -> Option<CardanoNetwork> {
+    let value = |key| store.get(key).map(|entry| entry.value.trim());
+
+    value(NETWORK_MAGIC)
+        .and_then(|magic| magic.parse().ok())
+        .map(CardanoNetwork::from_magic)
+        .or_else(|| value(NETWORK).and_then(CardanoNetwork::from_name))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use crate::guessing::CardanoNetwork;
     use crate::setups::signer::signer_schema;
     use crate::store::Entry;
 
@@ -126,5 +139,55 @@ mod tests {
         let store = discovered_store(&CardanoDiscovery::dummy());
 
         assert_eq!(Store::default(), store);
+    }
+
+    fn store_with(values: &[(&str, &str)]) -> Store {
+        let mut store = Store::default();
+        for (key, value) in values {
+            store.set(key, value, Origin::User);
+        }
+        store
+    }
+
+    #[test]
+    fn network_from_store_prefers_the_magic() {
+        assert_eq!(
+            Some(CardanoNetwork::Preview),
+            network_from_store(&store_with(&[(NETWORK, "preprod"), (NETWORK_MAGIC, "2")]))
+        );
+        assert_eq!(
+            Some(CardanoNetwork::Private(4)),
+            network_from_store(&store_with(&[(NETWORK, "private"), (NETWORK_MAGIC, "4")]))
+        );
+    }
+
+    #[test]
+    fn network_from_store_falls_back_on_the_name() {
+        assert_eq!(
+            Some(CardanoNetwork::Preprod),
+            network_from_store(&store_with(&[(NETWORK, "preprod")]))
+        );
+        assert_eq!(
+            Some(CardanoNetwork::Mainnet),
+            network_from_store(&store_with(&[
+                (NETWORK, "mainnet"),
+                (NETWORK_MAGIC, "not a number")
+            ]))
+        );
+    }
+
+    #[test]
+    fn network_from_store_is_none_without_usable_value() {
+        for values in [
+            &[][..],
+            &[(NETWORK, "private")][..],
+            &[(NETWORK, "unknown"), (NETWORK_MAGIC, "-1")][..],
+        ] {
+            assert_eq!(
+                None,
+                network_from_store(&store_with(values)),
+                "for {values:?}"
+            );
+        }
     }
 }
