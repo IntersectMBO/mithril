@@ -33,6 +33,8 @@ As a minor extension, we have adopted a slightly different versioning convention
 - **DEPRECATED** in Mithril client CLI:
   - The `--github-token` option of the `tools utxo-hd snapshot-converter` command, as the token appears in the process list (set the token in the `GITHUB_TOKEN` environment variable instead).
 
+- Support for the DMQ node `0.8.0.0` stable version.
+
 - **BREAKING** changes in Mithril client library:
   - The `MithrilCertificateVerifier::new` function takes the certificate chain cache and its verification mode as parameters, which only users building the certificate verifier without the `ClientBuilder` must provide (`None` and `CertificateVerifierCacheMode::default()` to keep the previous behavior).
   - The `MithrilEvent` and `MithrilEventCardanoDatabase` feedback events are now `#[non_exhaustive]`, matches on them must handle unknown events with a wildcard arm.
