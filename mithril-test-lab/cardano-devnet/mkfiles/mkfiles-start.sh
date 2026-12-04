@@ -186,6 +186,8 @@ $DMQ_NODE --version
 
 EOF
 
+# The signature spacing of the DMQ node is disabled ('--min-sig-delay 0s'): the expiration date of a
+# signature is in seconds, and the devnet signers publish more than one signature per second
 for NODE in ${ALL_NODES}; do
   cat >> ${NODE}/start-dmq.sh <<EOF
 #!/usr/bin/env bash
@@ -196,7 +198,7 @@ $DMQ_NODE \\
   --local-socket                    ${NODE}/ipc/dmq.node.sock \\
   --host-addr                       $(cat ${NODE}/host) \\
   --port                            $(cat ${NODE}/port.dmq) \\
-  --min-sig-delay 0.01s \\
+  --min-sig-delay 0s \\
   > ${NODE}/dmq.node.log
 EOF
   chmod u+x ${NODE}/start-dmq.sh
