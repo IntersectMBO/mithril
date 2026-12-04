@@ -67,3 +67,48 @@ When the values are valid, the setup script is generated and the result screen s
 `Exit` (`Enter`, `Esc` or `Ctrl+C`) closes the screen and prints the command in the terminal.
 
 When the script can't be generated, the command ends with the error.
+
+### Generated files
+
+:construction: The files are not written yet, the result screen shows a placeholder command.
+
+The setup generates the files installing the Mithril signer and the DMQ node of the block producer as systemd services, as described for the production deployment in the [signer node guide](https://mithril.network/doc/manual/operate/run-signer-node):
+
+| File                      | Content                                                                                  |
+| ------------------------- | ---------------------------------------------------------------------------------------- |
+| `mithril-signer.env`      | Settings of the signer, installed as the environment file of its service                 |
+| `config-bp.json`          | Configuration of the DMQ node                                                            |
+| `topology-bp.json`        | Topology of the DMQ node, with the DMQ node of the relay as its only peer                |
+| `dmq-node-setup.sh`       | Script installing the DMQ node as the `dmq-bp` service, then checking that it runs       |
+| `mithril-signer-setup.sh` | Script installing the signer as the `mithril-signer` service, then checking that it runs |
+
+Check the files, then run the scripts from their directory, the DMQ node first:
+
+```bash
+./dmq-node-setup.sh --config-file ./config-bp.json --topology-file ./topology-bp.json
+./mithril-signer-setup.sh --env-file ./mithril-signer.env
+```
+
+Run them as a user allowed to use `sudo`, not as root: each command needing root is printed, then run with `sudo`.
+Each script:
+
+- checks the prerequisites: the commands it uses, the user of the services, the files and sockets of the Cardano node, and that its service is not installed yet
+- downloads the binary: the signer with `mithril-install.sh`, the DMQ node from its GitHub release with a checksum verification
+- installs the binary and the files in `/opt/mithril` or `/opt/dmq`, with the stores directory of the signer or the socket directory of the DMQ node owned by the user of the services
+- installs, starts and enables the service
+- waits 15 seconds, then checks that the service is still running without restart, and prints its last logs otherwise.
+
+The values not reviewed in the setup yet take a default value:
+
+| Value                                           | Default                                                         |
+| ----------------------------------------------- | --------------------------------------------------------------- |
+| User of the services                            | `cardano`                                                       |
+| `CARDANO_CLI_PATH` of the signer                | `cardano-cli`                                                   |
+| Signer distribution                             | `latest`                                                        |
+| DMQ node version                                | `dmq-minimum-version` of the Cardano network in `networks.json` |
+| DMQ node socket                                 | `/dmq/ipc/node.socket`                                          |
+| Shelley genesis file                            | `/cardano/config/shelley-genesis.json`                          |
+| Address and port of the block producer DMQ node | `192.168.1.60` and `6161`                                       |
+| Internal address and port of the relay DMQ node | `192.168.1.30` and `6161`                                       |
+
+The result screen also lists the steps left on the Cardano relay machine: the Mithril relay, the DMQ node of the relay, the firewall and the declaration of the relay DMQ node as a ledger peer (CIP-155).
