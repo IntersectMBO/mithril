@@ -73,3 +73,26 @@ pub struct NodeInstance {
     /// Process identifier of the node
     pub pid: u32,
 }
+
+#[cfg(test)]
+impl CardanoDiscovery {
+    /// A discovery of a block producer node where no fact was discovered
+    pub(crate) fn dummy() -> Self {
+        Self {
+            node: NodeInstance { pid: 1 },
+            role: NodeRole::BlockProducer,
+            socket_path: None,
+            database_dir: None,
+            config_file: None,
+            topology_file: None,
+            shelley_genesis_file: None,
+            network: None,
+            pool_peers: vec![],
+            kes_key_path: None,
+            operational_certificate_path: None,
+            kes_agent_socket: None,
+            bulk_credentials_file: None,
+            service_user: None,
+        }
+    }
+}

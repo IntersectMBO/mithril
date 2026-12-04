@@ -1,14 +1,16 @@
 //! Effect handler of the Mithril signer setup
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 
+use crate::discovery::cardano::{CardanoDiscoverer, NodeDiscoverer};
 use crate::runner::{EffectHandler, SetupResult};
 use crate::schema::{FieldError, check_store};
 use crate::setups::signer::{
-    AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
-    ENABLE_METRICS_SERVER, ERA_READER_ADAPTER_PARAMS, ERA_READER_ADAPTER_TYPE, KES_SECRET_KEY_PATH,
-    METRICS_SERVER_IP, NETWORK, NETWORK_MAGIC, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
-    RUN_INTERVAL, STORE_RETENTION_LIMIT, signer_schema,
+    AGGREGATOR_ENDPOINT, DATA_STORES_DIRECTORY, ENABLE_METRICS_SERVER, ERA_READER_ADAPTER_PARAMS,
+    ERA_READER_ADAPTER_TYPE, METRICS_SERVER_IP, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
+    RUN_INTERVAL, STORE_RETENTION_LIMIT, discovered_store, signer_schema,
 };
 use crate::store::{Origin, Store};
 
@@ -31,31 +33,35 @@ pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
 };
 
 /// Effect handler performing the I/O needed to setup a Mithril signer
-pub struct SignerEffectHandler;
+pub struct SignerEffectHandler {
+    discoverer: Arc<dyn NodeDiscoverer>,
+}
+
+impl SignerEffectHandler {
+    /// Create an effect handler discovering the Cardano node with the given discoverer
+    pub fn new(discoverer: Arc<dyn NodeDiscoverer>) -> Self {
+        Self { discoverer }
+    }
+
+    /// Create an effect handler discovering the Cardano node running on the Linux host
+    pub fn host() -> Self {
+        Self::new(Arc::new(CardanoDiscoverer::host()))
+    }
+}
 
 #[async_trait]
 impl EffectHandler for SignerEffectHandler {
     async fn discover(&self) -> Result<Store, String> {
-        // Hardcoded values until the real discovery is used, the operational certificate is left
-        // unset to show a missing value
-        let mut store = Store::default();
-        for (key, value) in [
-            (CARDANO_NODE_SOCKET_PATH, "/ipc/node.socket"),
-            (DB_DIRECTORY, "/cardano/db"),
-            (KES_SECRET_KEY_PATH, "/cardano/keys/kes.skey"),
-        ] {
-            store.set(key, value, Origin::Discovered);
-        }
-
-        Ok(store)
+        self.discoverer
+            .discover()
+            .await
+            .map(|discovery| discovered_store(&discovery))
+            .map_err(|error| format!("{:#}", anyhow::Error::from(error)))
     }
 
     async fn guess(&self, mut store: Store) -> Result<Store, String> {
-        // Hardcoded values until the real guessing is implemented, the network and its magic are
-        // guessed from the network discovered from the node files
+        // Hardcoded values until the real guessing is implemented
         for (key, value) in [
-            (NETWORK, "preview"),
-            (NETWORK_MAGIC, "2"),
             (
                 AGGREGATOR_ENDPOINT,
                 "https://aggregator.pre-release-preview.api.mithril.network/aggregator",
@@ -90,14 +96,117 @@ impl EffectHandler for SignerEffectHandler {
 
 #[cfg(test)]
 mod tests {
-    use crate::setups::signer::OPERATIONAL_CERTIFICATE_PATH;
+    use std::path::PathBuf;
+
+    use anyhow::anyhow;
+
+    use crate::discovery::cardano::{CardanoDiscovery, CardanoDiscoveryError};
+    use crate::guessing::CardanoNetwork;
+    use crate::setups::signer::{
+        CARDANO_NODE_SOCKET_PATH, DB_DIRECTORY, NETWORK, OPERATIONAL_CERTIFICATE_PATH,
+    };
+    use crate::store::Entry;
 
     use super::*;
 
-    async fn discovered_and_guessed_store() -> Store {
-        let discovered = SignerEffectHandler.discover().await.unwrap();
+    /// Node discoverer returning the result built by the given function
+    struct StubNodeDiscoverer(fn() -> Result<CardanoDiscovery, CardanoDiscoveryError>);
 
-        SignerEffectHandler.guess(discovered).await.unwrap()
+    #[async_trait]
+    impl NodeDiscoverer for StubNodeDiscoverer {
+        async fn discover(&self) -> Result<CardanoDiscovery, CardanoDiscoveryError> {
+            (self.0)()
+        }
+    }
+
+    fn handler_discovering(
+        discover: fn() -> Result<CardanoDiscovery, CardanoDiscoveryError>,
+    ) -> SignerEffectHandler {
+        SignerEffectHandler::new(Arc::new(StubNodeDiscoverer(discover)))
+    }
+
+    /// Discovery of a preview block producer whose operational certificate was not found
+    fn discovery_without_certificate() -> Result<CardanoDiscovery, CardanoDiscoveryError> {
+        Ok(CardanoDiscovery {
+            socket_path: Some(PathBuf::from("/ipc/node.socket")),
+            database_dir: Some(PathBuf::from("/cardano/db")),
+            network: Some(CardanoNetwork::Preview),
+            kes_key_path: Some(PathBuf::from("/cardano/keys/kes.skey")),
+            ..CardanoDiscovery::dummy()
+        })
+    }
+
+    fn handler() -> SignerEffectHandler {
+        handler_discovering(discovery_without_certificate)
+    }
+
+    async fn discovered_and_guessed_store() -> Store {
+        let handler = handler();
+        let discovered = handler.discover().await.unwrap();
+
+        handler.guess(discovered).await.unwrap()
+    }
+
+    #[test]
+    fn host_handler_can_be_built() {
+        // Building the handler only sets up the host probes, the machine is observed on discovery
+        let _handler = SignerEffectHandler::host();
+    }
+
+    #[tokio::test]
+    async fn discover_writes_the_discovered_facts_to_the_store() {
+        let handler = handler_discovering(|| {
+            Ok(CardanoDiscovery {
+                socket_path: Some(PathBuf::from("/run/cardano/node.socket")),
+                network: Some(CardanoNetwork::Preprod),
+                operational_certificate_path: Some(PathBuf::from("/keys/opcert.cert")),
+                ..CardanoDiscovery::dummy()
+            })
+        });
+
+        let store = handler.discover().await.unwrap();
+
+        let discovered = |value: &str| {
+            Some(Entry {
+                value: value.to_string(),
+                origin: Origin::Discovered,
+            })
+        };
+        assert_eq!(
+            discovered("/run/cardano/node.socket"),
+            store.get(CARDANO_NODE_SOCKET_PATH).cloned()
+        );
+        assert_eq!(discovered("preprod"), store.get(NETWORK).cloned());
+        assert_eq!(
+            discovered("/keys/opcert.cert"),
+            store.get(OPERATIONAL_CERTIFICATE_PATH).cloned()
+        );
+        assert_eq!(None, store.get(DB_DIRECTORY));
+    }
+
+    #[tokio::test]
+    async fn discover_fails_with_the_discovery_error_reason() {
+        let handler = handler_discovering(|| Err(CardanoDiscoveryError::NoCardanoNode));
+
+        let result = handler.discover().await;
+
+        assert_eq!(Err("No running Cardano node found".to_string()), result);
+    }
+
+    #[tokio::test]
+    async fn discover_fails_with_the_source_of_a_probe_error_in_its_reason() {
+        let handler = handler_discovering(|| {
+            Err(CardanoDiscoveryError::Probe(anyhow!(
+                "process listing failed"
+            )))
+        });
+
+        let result = handler.discover().await;
+
+        assert_eq!(
+            Err("Cardano node discovery failed: process listing failed".to_string()),
+            result
+        );
     }
 
     #[tokio::test]
@@ -119,6 +228,7 @@ mod tests {
 
         let origin = |key| store.get(key).map(|entry| entry.origin);
         assert_eq!(Some(Origin::Discovered), origin(CARDANO_NODE_SOCKET_PATH));
+        assert_eq!(Some(Origin::Discovered), origin(NETWORK));
         assert_eq!(Some(Origin::Guessed), origin(AGGREGATOR_ENDPOINT));
     }
 
@@ -131,21 +241,21 @@ mod tests {
             Origin::User,
         );
 
-        let result = SignerEffectHandler.validate(store).await;
+        let result = handler().validate(store).await;
 
         assert_eq!(Ok(()), result);
     }
 
     #[tokio::test]
     async fn validate_rejects_a_store_not_following_the_signer_schema() {
-        let result = SignerEffectHandler.validate(Store::default()).await;
+        let result = handler().validate(Store::default()).await;
 
         assert!(result.is_err(), "Expected Err, got {result:?}");
     }
 
     #[tokio::test]
     async fn save_succeeds() {
-        let result = SignerEffectHandler.export_to_artifact(Store::default()).await;
+        let result = handler().export_to_artifact(Store::default()).await;
 
         assert_eq!(Ok(()), result);
     }
