@@ -12,10 +12,13 @@ DEPLOYMENT=${DEPLOYMENT:-binary}
 KUBO_VERSION=${KUBO_VERSION:-v0.43.1}
 PUBLIC_IP_ADDRESS=${PUBLIC_IP_ADDRESS:-}
 IPNS_NAME=${IPNS_NAME:-}
+PROVIDE_WATCHDOG=${PROVIDE_WATCHDOG:-false}
 CONTAINER_NAME=mithril-ipfs
 INSTALL_DIR=/opt/mithril-ipfs
 REPOSITORY_DIR=/var/lib/mithril-ipfs
 REPLICATION_SCRIPT=$INSTALL_DIR/replicate-immutable-archives.sh
+BINARY_PROVIDE_WATCHDOG_SCRIPT=$INSTALL_DIR/provide-watchdog.sh
+DOCKER_PROVIDE_WATCHDOG_SCRIPT=$INSTALL_DIR/container-init.d/90-provide-watchdog.sh
 NODE_SETTINGS=(
     "Internal.Bitswap.TaskWorkerCount 32"
     "Internal.Bitswap.EngineTaskWorkerCount 32"
@@ -42,6 +45,7 @@ Optional variables:
   DEPLOYMENT         'binary' (default) or 'docker'
   PUBLIC_IP_ADDRESS  Public IPv4 or IPv6 address announced by the node, if it is behind a NAT
   KUBO_VERSION       Kubo version to install (default: v0.43.1)
+  PROVIDE_WATCHDOG   'true' to restart the node when its DHT provide workers stay stuck (default: false)
 
 Options:
   -h, --help         Print this help
@@ -76,6 +80,7 @@ check_variables() {
     [[ "$IPNS_NAME" =~ ^/ipns/[A-Za-z0-9.-]+$ ]] || fail "IPNS_NAME must look like '/ipns/<name>', got '$IPNS_NAME'."
     [[ "$KUBO_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || fail "KUBO_VERSION must look like 'v0.43.1', got '$KUBO_VERSION'."
     [ "$DEPLOYMENT" = "binary" ] || [ "$DEPLOYMENT" = "docker" ] || fail "DEPLOYMENT must be 'binary' or 'docker', got '$DEPLOYMENT'."
+    [ "$PROVIDE_WATCHDOG" = "true" ] || [ "$PROVIDE_WATCHDOG" = "false" ] || fail "PROVIDE_WATCHDOG must be 'true' or 'false', got '$PROVIDE_WATCHDOG'."
 }
 
 announced_addresses() {
@@ -124,6 +129,59 @@ mv "${state_file}.tmp" "${state_file}"
 echo "Replica updated to: ${latest_path}"
 EOF
     sudo chmod +x "$REPLICATION_SCRIPT"
+}
+
+# Writes the provide watchdog script at the given path when PROVIDE_WATCHDOG is 'true', or removes it
+write_provide_watchdog_script() {
+    local script_path="$1"
+    if [ "$PROVIDE_WATCHDOG" != "true" ]; then
+        sudo rm -f "$script_path"
+        return
+    fi
+    echo ">> Writing the provide watchdog script $script_path"
+    sudo mkdir -p "$(dirname "$script_path")"
+    sudo tee "$script_path" > /dev/null << "EOF"
+#!/bin/sh
+
+# TEMPORARY workaround for #3728, remove once Kubo ships a go-libp2p-kad-dht fix: a DHT stream write
+# without deadline can block provide workers forever. Shuts the node down, to be restarted, when at
+# least 2 periodic provide workers have stayed busy for 6 hours, which never happens on a healthy node,
+# unless archives are being uploaded to or pinned by the node.
+
+# Runs an ipfs command against the node, authenticated when the RPC API requires a token
+ipfs_cli() {
+  ipfs --timeout=60s ${IPFS_RPC_AUTH_TOKEN:+--api-auth "bearer:${IPFS_RPC_AUTH_TOKEN}"} "$@"
+}
+
+# Succeeds when one of the RPC commands used to upload or pin the archives is running
+uploading() {
+  ipfs_cli diag cmds 2>/dev/null \
+    | awk '$2 == "true" && ($1 == "add" || $1 ~ /^files\// || $1 ~ /^pin\// || $1 == "name/publish") { found = 1 } END { exit !found }'
+}
+
+# The check loop runs in the background so that the node start is not blocked, and it stops with the
+# node (Docker container or systemd service)
+(
+  busy_checks=0
+  # Every 15 minutes, count the consecutive checks with at least 2 active periodic provide workers
+  while sleep 900; do
+    active=$(ipfs_cli provide stat --all 2>/dev/null | awk '$1 == "Active:" { print $2; exit }')
+    if [ "${active:-0}" -ge 2 ]; then busy_checks=$((busy_checks + 1)); else busy_checks=0; fi
+    # 24 consecutive checks cover 6 hours
+    [ "$busy_checks" -ge 24 ] || continue
+    # Check twice to avoid shutting down in the short gap between two RPC calls of the same upload,
+    # a postponed restart is attempted again at the next check
+    if uploading || { sleep 30; uploading; }; then
+      echo "provide-watchdog: ${active} periodic provide workers busy for 6 hours, restart postponed as an upload or a pin is running"
+      continue
+    fi
+    echo "provide-watchdog: ${active} periodic provide workers busy for 6 hours, shutting down the node to restart it"
+    # The daemon exits and is started again by the restart policy of its Docker container or systemd service
+    ipfs_cli shutdown
+  done
+) &
+EOF
+    sudo chmod 755 "$script_path"
 }
 
 write_replication_timer() {
@@ -207,6 +265,13 @@ setup_binary() {
         "${ipfs_node[@]}" config --json "$key" "$value"
     done
 
+    # The watchdog is started along the daemon, and stopped with it as it stays in the service cgroup
+    local provide_watchdog_lines=""
+    write_provide_watchdog_script "$BINARY_PROVIDE_WATCHDOG_SCRIPT"
+    if [ "$PROVIDE_WATCHDOG" = "true" ]; then
+        printf -v provide_watchdog_lines '\nEnvironment=PATH=%s:/usr/bin:/bin\nExecStartPost=%s' "$INSTALL_DIR" "$BINARY_PROVIDE_WATCHDOG_SCRIPT"
+    fi
+
     echo ">> Writing the Kubo node service"
     sudo tee /etc/systemd/system/mithril-ipfs.service > /dev/null << EOF
 [Unit]
@@ -222,7 +287,7 @@ RestartSec=60
 User=mithril-ipfs
 Environment=IPFS_PATH=$REPOSITORY_DIR
 LimitNOFILE=65536
-ExecStart=$INSTALL_DIR/ipfs daemon --migrate
+ExecStart=$INSTALL_DIR/ipfs daemon --migrate${provide_watchdog_lines}
 
 [Install]
 WantedBy=multi-user.target
@@ -270,6 +335,8 @@ setup_docker() {
         done
     } | sudo tee "$INSTALL_DIR/container-init.d/configure-node.sh" > /dev/null
 
+    # The Kubo image runs the scripts of the mounted 'container-init.d' directory before the daemon
+    write_provide_watchdog_script "$DOCKER_PROVIDE_WATCHDOG_SCRIPT"
     write_replication_script
 
     echo ">> Starting the Kubo container"
@@ -313,3 +380,10 @@ start_replication
 
 echo ">> Congrats, your IPFS replica is set up! The initial synchronization runs in the background."
 echo ">> Follow it with: journalctl -u mithril-ipfs-replication -f"
+if [ "$PROVIDE_WATCHDOG" = "true" ]; then
+    if [ "$DEPLOYMENT" = "binary" ]; then
+        echo ">> The provide watchdog logs its restarts with a 'provide-watchdog:' prefix in: journalctl -u mithril-ipfs"
+    else
+        echo ">> The provide watchdog logs its restarts with a 'provide-watchdog:' prefix in: docker logs $CONTAINER_NAME"
+    fi
+fi
