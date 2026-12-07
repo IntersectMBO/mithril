@@ -59,6 +59,10 @@ pub trait EffectHandler: Send + Sync {
 /// Performs the user interactions requested by the state machine effects
 #[async_trait]
 pub trait UserInterface: Send + Sync {
+    /// Tell the user a message, ie: why the discovery failed, or the reason of its display
+    /// failure
+    async fn notify(&self, message: String) -> Result<(), String>;
+
     /// Let the user review the store, returns the confirmed store or the user abort,
     /// or the reason of the review failure
     async fn review(&self, store: Store, errors: Vec<FieldError>) -> Result<ReviewOutcome, String>;
@@ -98,6 +102,7 @@ async fn execute(
 ) -> Event {
     match effect {
         Effect::Discover => Event::Discovered(handler.discover().await),
+        Effect::Notify(message) => Event::Notified(user_interface.notify(message).await),
         Effect::Guess(store) => Event::Guessed(handler.guess(store).await),
         Effect::Review { store, errors } => match user_interface.review(store, errors).await {
             Ok(ReviewOutcome::Confirmed(store)) => Event::Reviewed(Ok(store)),
@@ -123,6 +128,7 @@ mod tests {
     struct FakeHandler {
         discover_result: Result<Store, String>,
         validate_results: Mutex<VecDeque<Result<(), Vec<FieldError>>>>,
+        export_result: Result<(), String>,
     }
 
     impl FakeHandler {
@@ -130,6 +136,7 @@ mod tests {
             Self {
                 discover_result: Ok(Store::default()),
                 validate_results: Mutex::new(VecDeque::new()),
+                export_result: Ok(()),
             }
         }
     }
@@ -153,11 +160,13 @@ mod tests {
         }
 
         async fn export_to_artifact(&self, _store: Store) -> Result<(), String> {
-            Ok(())
+            self.export_result.clone()
         }
     }
 
     struct FakeUserInterface {
+        notify_failure: Option<String>,
+        received_notifications: Mutex<Vec<String>>,
         review_aborts: bool,
         review_failure: Option<String>,
         /// Value edited by the user in each review, in order, interrupting the review
@@ -170,6 +179,8 @@ mod tests {
     impl FakeUserInterface {
         fn succeeding() -> Self {
             Self {
+                notify_failure: None,
+                received_notifications: Mutex::new(vec![]),
                 review_aborts: false,
                 review_failure: None,
                 review_edits: Mutex::new(VecDeque::new()),
@@ -182,6 +193,14 @@ mod tests {
 
     #[async_trait]
     impl UserInterface for FakeUserInterface {
+        async fn notify(&self, message: String) -> Result<(), String> {
+            self.received_notifications.lock().unwrap().push(message);
+            match &self.notify_failure {
+                Some(reason) => Err(reason.clone()),
+                None => Ok(()),
+            }
+        }
+
         async fn review(
             &self,
             mut store: Store,
@@ -244,13 +263,50 @@ mod tests {
     #[tokio::test]
     async fn run_returns_failure_reason_when_an_effect_fails() {
         let handler = FakeHandler {
-            discover_result: Err("no cardano node".to_string()),
+            export_result: Err("disk full".to_string()),
             ..FakeHandler::succeeding()
         };
 
         let result = run(&handler, &FakeUserInterface::succeeding()).await;
 
-        assert_eq!(Err("no cardano node".to_string()), result);
+        assert_eq!(Err("disk full".to_string()), result);
+    }
+
+    #[tokio::test]
+    async fn run_notifies_the_discovery_failure_then_reviews_empty_values() {
+        let handler = FakeHandler {
+            discover_result: Err("no cardano node".to_string()),
+            ..FakeHandler::succeeding()
+        };
+        let user_interface = FakeUserInterface::succeeding();
+
+        let result = run(&handler, &user_interface).await;
+
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        assert_eq!(
+            vec!["no cardano node".to_string()],
+            *user_interface.received_notifications.lock().unwrap()
+        );
+        assert_eq!(
+            vec![Store::default()],
+            *user_interface.received_review_stores.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_returns_failure_reason_when_the_notification_fails() {
+        let handler = FakeHandler {
+            discover_result: Err("no cardano node".to_string()),
+            ..FakeHandler::succeeding()
+        };
+        let user_interface = FakeUserInterface {
+            notify_failure: Some("no terminal".to_string()),
+            ..FakeUserInterface::succeeding()
+        };
+
+        let result = run(&handler, &user_interface).await;
+
+        assert_eq!(Err("no terminal".to_string()), result);
     }
 
     #[tokio::test]

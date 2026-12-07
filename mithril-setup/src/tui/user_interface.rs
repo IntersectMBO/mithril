@@ -19,6 +19,8 @@ pub struct TuiUserInterface {
     last_selected: Mutex<usize>,
     /// Terminal kept between the reviews, so that a review following another one does not blink
     session: Mutex<Option<TerminalSession>>,
+    /// Message told to the user, shown in a popup when the next review starts
+    pending_notice: Mutex<Option<String>>,
 }
 
 impl TuiUserInterface {
@@ -31,6 +33,7 @@ impl TuiUserInterface {
             setup_result,
             last_selected: Mutex::new(0),
             session: Mutex::new(None),
+            pending_notice: Mutex::new(None),
         }
     }
 
@@ -44,11 +47,20 @@ impl TuiUserInterface {
 
 #[async_trait]
 impl UserInterface for TuiUserInterface {
+    async fn notify(&self, message: String) -> Result<(), String> {
+        // Shown over the next review, so that the user reads it next to the values to fill
+        *self.pending_notice.lock().unwrap() = Some(message);
+        Ok(())
+    }
+
     async fn review(&self, store: Store, errors: Vec<FieldError>) -> Result<ReviewOutcome, String> {
         let last_selected = *self.last_selected.lock().unwrap();
-        let model = ReviewModel::new(self.specs.clone(), store, errors)
+        let mut model = ReviewModel::new(self.specs.clone(), store, errors)
             .with_guess_keys(&self.guess_keys)
             .with_selected(last_selected);
+        if let Some(message) = self.pending_notice.lock().unwrap().take() {
+            model = model.with_notice(&message);
+        }
 
         let session = self.session.lock().unwrap().take();
 
