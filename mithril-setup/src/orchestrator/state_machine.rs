@@ -12,6 +12,9 @@ pub enum State {
     /// Discovering fields's values from the environment
     Discovering,
 
+    /// Telling the user why the discovery failed, before reviewing values guessed from nothing
+    Notifying,
+
     /// Guessing fields's values from the previous discovering state, then checking their integrity
     Guessing(Store),
 
@@ -46,6 +49,9 @@ pub enum Event {
     /// The environment has been discovered, or the reason of its failure
     Discovered(Result<Store, String>),
 
+    /// The user was told the message, or the reason of its display failure
+    Notified(Result<(), String>),
+
     /// Fields values have been guessed from the discovered ones, or the reason of its failure
     Guessed(Result<Store, String>),
 
@@ -73,6 +79,9 @@ pub enum Event {
 pub enum Effect {
     /// Discover the fields's values from the environment
     Discover,
+
+    /// Tell the user a message, ie: why the discovery failed
+    Notify(String),
 
     /// Guess the fields's values from the discovered ones
     Guess(Store),
@@ -104,7 +113,18 @@ pub fn transition(state: &State, event: Event) -> Result<(State, Option<Effect>)
             Ok((State::Guessing(store.clone()), Some(Effect::Guess(store))))
         }
 
-        (State::Discovering, Event::Discovered(Err(reason))) => Ok((State::Failed(reason), None)),
+        // The discovery is only a help: the user is told why it failed, then reviews the values
+        // guessed from an empty store
+        (State::Discovering, Event::Discovered(Err(reason))) => {
+            Ok((State::Notifying, Some(Effect::Notify(reason))))
+        }
+
+        (State::Notifying, Event::Notified(Ok(()))) => Ok((
+            State::Guessing(Store::default()),
+            Some(Effect::Guess(Store::default())),
+        )),
+
+        (State::Notifying, Event::Notified(Err(reason))) => Ok((State::Failed(reason), None)),
 
         (State::Guessing(_), Event::Guessed(Ok(store))) => Ok((
             State::Guessing(store.clone()),
@@ -195,11 +215,34 @@ mod tests {
     }
 
     #[test]
-    fn discovering_discovered_err_goes_to_failed() {
+    fn discovering_discovered_err_goes_to_notifying_and_requests_notify() {
         let result = transition(
             &State::Discovering,
             Event::Discovered(Err("boom".to_string())),
         );
+
+        assert_eq!(
+            Ok((State::Notifying, Some(Effect::Notify("boom".to_string())))),
+            result
+        );
+    }
+
+    #[test]
+    fn notifying_notified_ok_goes_to_guessing_an_empty_store_and_requests_guess() {
+        let result = transition(&State::Notifying, Event::Notified(Ok(())));
+
+        assert_eq!(
+            Ok((
+                State::Guessing(Store::default()),
+                Some(Effect::Guess(Store::default()))
+            )),
+            result
+        );
+    }
+
+    #[test]
+    fn notifying_notified_err_goes_to_failed() {
+        let result = transition(&State::Notifying, Event::Notified(Err("boom".to_string())));
 
         assert_eq!(Ok((State::Failed("boom".to_string()), None)), result);
     }
@@ -359,6 +402,7 @@ mod tests {
         for state in [
             State::Idle,
             State::Discovering,
+            State::Notifying,
             State::Guessing(store()),
             State::Reviewing(store()),
             State::Validating(store()),
