@@ -548,9 +548,9 @@ Then, create the timer and start the replication as described in the [Set up the
 
 ### Provide watchdog
 
-The provide watchdog is optional, and recommended. It works around an issue of Kubo, tracked in the Mithril issue [#3728](https://github.com/IntersectMBO/mithril/issues/3728), where a peer of the IPFS network that stops reading the provider records sent by the node blocks some DHT provide workers forever. The blocks of the archives handled by these workers are then no longer announced, and clients cannot find them on your replica.
+The provide watchdog is optional, and recommended. It works around an issue of Kubo, tracked in the Mithril issue [#3728](https://github.com/IntersectMBO/mithril/issues/3728), where a peer of the IPFS network that stops accepting the provider records sent by the node can block some DHT provide workers indefinitely. The provider records of the blocks handled by these workers are then no longer renewed: once they expire, after 48 hours, clients cannot find these blocks on your replica.
 
-Every 15 minutes, the watchdog reads the number of active periodic provide workers. When at least 2 of them have stayed busy for 6 hours, which never happens on a healthy node, it shuts the node down so that the service or the container restarts it. It postpones the restart while archives are being pinned by the replication.
+Every 15 minutes, the watchdog reads the number of active periodic provide workers. When at least 2 of them have stayed busy for 6 hours, which does not happen on a healthy node where a region reprovide takes a few minutes (see the `Region reprovide duration` of the `ipfs provide stat --all` command), it shuts the node down so that the service or the container restarts it. It postpones the restart while archives are being pinned by the replication.
 
 :::info
 
@@ -568,9 +568,10 @@ sudo tee **WATCHDOG_SCRIPT_PATH** > /dev/null << "EOF"
 #!/bin/sh
 
 # TEMPORARY workaround for #3728, remove once Kubo ships a go-libp2p-kad-dht fix: a DHT stream write
-# without deadline can block provide workers forever. Shuts the node down, to be restarted, when at
-# least 2 periodic provide workers have stayed busy for 6 hours, which never happens on a healthy node,
-# unless archives are being uploaded to or pinned by the node.
+# without deadline can block provide workers indefinitely. Shuts the node down, to be restarted, when
+# at least 2 periodic provide workers have stayed busy for 6 hours, which does not happen on a healthy
+# node where a region reprovide takes a few minutes, unless archives are being uploaded to or pinned by
+# the node.
 
 # Runs an ipfs command against the node, authenticated when the RPC API requires a token
 ipfs_cli() {
@@ -590,7 +591,9 @@ uploading() {
   # Every 15 minutes, count the consecutive checks with at least 2 active periodic provide workers
   while sleep 900; do
     active=$(ipfs_cli provide stat --all 2>/dev/null | awk '$1 == "Active:" { print $2; exit }')
-    if [ "${active:-0}" -ge 2 ]; then busy_checks=$((busy_checks + 1)); else busy_checks=0; fi
+    # A failed check keeps the count of the previous ones
+    case "$active" in '' | *[!0-9]*) continue ;; esac
+    if [ "$active" -ge 2 ]; then busy_checks=$((busy_checks + 1)); else busy_checks=0; fi
     # 24 consecutive checks cover 6 hours
     [ "$busy_checks" -ge 24 ] || continue
     # Check twice to avoid shutting down in the short gap between two RPC calls of the same upload,
