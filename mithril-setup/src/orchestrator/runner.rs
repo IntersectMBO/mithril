@@ -12,6 +12,10 @@ pub enum ReviewOutcome {
     /// The user confirmed the reviewed store
     Confirmed(Store),
 
+    /// The user changed a value that other values are guessed from, the review is interrupted
+    /// so that they are guessed again
+    Edited(Store),
+
     /// The user aborted the flow
     Aborted,
 }
@@ -97,6 +101,7 @@ async fn execute(
         Effect::Guess(store) => Event::Guessed(handler.guess(store).await),
         Effect::Review { store, errors } => match user_interface.review(store, errors).await {
             Ok(ReviewOutcome::Confirmed(store)) => Event::Reviewed(Ok(store)),
+            Ok(ReviewOutcome::Edited(store)) => Event::Edited(store),
             Ok(ReviewOutcome::Aborted) => Event::Aborted,
             Err(reason) => Event::Reviewed(Err(reason)),
         },
@@ -110,6 +115,8 @@ async fn execute(
 mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
+
+    use crate::store::Origin;
 
     use super::*;
 
@@ -133,7 +140,11 @@ mod tests {
             self.discover_result.clone()
         }
 
-        async fn guess(&self, store: Store) -> Result<Store, String> {
+        /// Guess a value following the `network` value, if any
+        async fn guess(&self, mut store: Store) -> Result<Store, String> {
+            if let Some(network) = store.get("network").map(|entry| entry.value.clone()) {
+                store.set("guessed", &format!("for {network}"), Origin::Guessed);
+            }
             Ok(store)
         }
 
@@ -149,6 +160,9 @@ mod tests {
     struct FakeUserInterface {
         review_aborts: bool,
         review_failure: Option<String>,
+        /// Value edited by the user in each review, in order, interrupting the review
+        review_edits: Mutex<VecDeque<(&'static str, &'static str)>>,
+        received_review_stores: Mutex<Vec<Store>>,
         received_review_errors: Mutex<Vec<Vec<FieldError>>>,
         show_result_failure: Option<String>,
     }
@@ -158,6 +172,8 @@ mod tests {
             Self {
                 review_aborts: false,
                 review_failure: None,
+                review_edits: Mutex::new(VecDeque::new()),
+                received_review_stores: Mutex::new(vec![]),
                 received_review_errors: Mutex::new(vec![]),
                 show_result_failure: None,
             }
@@ -168,10 +184,15 @@ mod tests {
     impl UserInterface for FakeUserInterface {
         async fn review(
             &self,
-            store: Store,
+            mut store: Store,
             errors: Vec<FieldError>,
         ) -> Result<ReviewOutcome, String> {
+            self.received_review_stores.lock().unwrap().push(store.clone());
             self.received_review_errors.lock().unwrap().push(errors);
+            if let Some((key, value)) = self.review_edits.lock().unwrap().pop_front() {
+                store.set(key, value, Origin::User);
+                return Ok(ReviewOutcome::Edited(store));
+            }
             if let Some(reason) = &self.review_failure {
                 Err(reason.clone())
             } else if self.review_aborts {
@@ -265,6 +286,37 @@ mod tests {
         assert_eq!(
             vec![vec![], validation_errors],
             *user_interface.received_review_errors.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_reviews_again_the_values_guessed_again_after_an_edit_in_the_review() {
+        let user_interface = FakeUserInterface {
+            review_edits: Mutex::new(VecDeque::from([("network", "preprod")])),
+            ..FakeUserInterface::succeeding()
+        };
+
+        let result = run(&FakeHandler::succeeding(), &user_interface).await;
+
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        let stores = user_interface.received_review_stores.lock().unwrap();
+        assert_eq!(2, stores.len(), "Expected two reviews, got {stores:?}");
+        assert_eq!(
+            Some("for preprod"),
+            stores[1].get("guessed").map(|entry| entry.value.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn run_reviews_once_when_the_user_confirms_without_edit() {
+        let user_interface = FakeUserInterface::succeeding();
+
+        let result = run(&FakeHandler::succeeding(), &user_interface).await;
+
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        assert_eq!(
+            1,
+            user_interface.received_review_stores.lock().unwrap().len()
         );
     }
 

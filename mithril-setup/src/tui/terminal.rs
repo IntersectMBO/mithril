@@ -11,30 +11,27 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 
 use crate::runner::{ReviewOutcome, SetupResult};
-use crate::schema::{FieldError, FieldSpec};
-use crate::store::Store;
 use crate::tui::review::keys::{mouse_to_action, paste_to_action, to_action};
 use crate::tui::review::model::ReviewModel;
 use crate::tui::review::view::render;
 use crate::tui::setup_result::model::Action as ResultAction;
 use crate::tui::setup_result::{keys as result_keys, view as result_view};
 
-/// Let the user review the store values described by the specs in a table (blocking)
-pub fn review(
-    specs: Vec<FieldSpec>,
-    store: Store,
-    errors: Vec<FieldError>,
-) -> io::Result<ReviewOutcome> {
+/// Let the user review the store values of the model in a table (blocking), returns the outcome
+/// with the row selected when the review ended
+pub fn review(model: ReviewModel) -> io::Result<(ReviewOutcome, usize)> {
     let mut terminal = ratatui::try_init()?;
-    let result = TerminalModesGuard::enable().and_then(|_terminal_modes| {
-        run_review(&mut terminal, ReviewModel::new(specs, store, errors))
-    });
+    let result =
+        TerminalModesGuard::enable().and_then(|_terminal_modes| run_review(&mut terminal, model));
     ratatui::restore();
 
     result
 }
 
-fn run_review(terminal: &mut DefaultTerminal, mut model: ReviewModel) -> io::Result<ReviewOutcome> {
+fn run_review(
+    terminal: &mut DefaultTerminal,
+    mut model: ReviewModel,
+) -> io::Result<(ReviewOutcome, usize)> {
     loop {
         terminal.draw(|frame| render(&model, frame))?;
 
@@ -49,7 +46,7 @@ fn run_review(terminal: &mut DefaultTerminal, mut model: ReviewModel) -> io::Res
         if let Some(action) = action
             && let Some(outcome) = model.update(action)
         {
-            return Ok(outcome);
+            return Ok((outcome, model.selected()));
         }
     }
 }

@@ -1,16 +1,22 @@
 //! User interface of the setups in the terminal
 
+use std::sync::Mutex;
+
 use async_trait::async_trait;
 
 use crate::runner::{ReviewOutcome, SetupResult, UserInterface};
 use crate::schema::{FieldError, FieldSpec};
 use crate::store::Store;
+use crate::tui::review::model::ReviewModel;
 use crate::tui::terminal;
 
 /// User interface of a setup in the terminal: the review table, then the result screen
 pub struct TuiUserInterface {
     specs: Vec<FieldSpec>,
+    guess_keys: Vec<&'static str>,
     setup_result: SetupResult,
+    /// Row selected when the last review ended, so that the next review starts on it
+    last_selected: Mutex<usize>,
 }
 
 impl TuiUserInterface {
@@ -19,20 +25,35 @@ impl TuiUserInterface {
     pub fn new(specs: Vec<FieldSpec>, setup_result: SetupResult) -> Self {
         Self {
             specs,
+            guess_keys: vec![],
             setup_result,
+            last_selected: Mutex::new(0),
         }
+    }
+
+    /// Interrupt the review when the value of one of the given keys is changed, so that the
+    /// values guessed from it are guessed again
+    pub fn with_guess_keys(mut self, guess_keys: &[&'static str]) -> Self {
+        self.guess_keys = guess_keys.to_vec();
+        self
     }
 }
 
 #[async_trait]
 impl UserInterface for TuiUserInterface {
     async fn review(&self, store: Store, errors: Vec<FieldError>) -> Result<ReviewOutcome, String> {
-        let specs = self.specs.clone();
+        let last_selected = *self.last_selected.lock().unwrap();
+        let model = ReviewModel::new(self.specs.clone(), store, errors)
+            .with_guess_keys(&self.guess_keys)
+            .with_selected(last_selected);
 
-        tokio::task::spawn_blocking(move || terminal::review(specs, store, errors))
+        let (outcome, selected) = tokio::task::spawn_blocking(move || terminal::review(model))
             .await
             .map_err(|error| format!("Review task failed: {error}"))?
-            .map_err(|error| format!("Review failed: {error}"))
+            .map_err(|error| format!("Review failed: {error}"))?;
+        *self.last_selected.lock().unwrap() = selected;
+
+        Ok(outcome)
     }
 
     async fn show_result(&self) -> Result<(), String> {

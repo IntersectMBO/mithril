@@ -167,6 +167,7 @@ pub struct ReviewModel {
     specs: Vec<FieldSpec>,
     store: Store,
     errors: Vec<FieldError>,
+    guess_keys: Vec<&'static str>,
     selected: usize,
     mode: Mode,
 }
@@ -178,9 +179,23 @@ impl ReviewModel {
             specs,
             store,
             errors,
+            guess_keys: vec![],
             selected: 0,
             mode: Mode::Navigating,
         }
+    }
+
+    /// End the review as [ReviewOutcome::Edited] when the value of one of the given keys is
+    /// changed, so that the values guessed from it are guessed again
+    pub fn with_guess_keys(mut self, guess_keys: &[&'static str]) -> Self {
+        self.guess_keys = guess_keys.to_vec();
+        self
+    }
+
+    /// Start the review on the given row, or on the last one when it is out of the table
+    pub fn with_selected(mut self, selected: usize) -> Self {
+        self.selected = selected.min(self.specs.len().saturating_sub(1));
+        self
     }
 
     /// Indexes of the rows with an error, in rows order
@@ -214,10 +229,7 @@ impl ReviewModel {
                 self.update_navigating(action);
                 None
             }
-            Mode::Editing { .. } => {
-                self.update_editing(action);
-                None
-            }
+            Mode::Editing { .. } => self.update_editing(action),
             Mode::OnButton(_) => self.update_on_button(action),
             Mode::ErrorsPopup { .. } => {
                 self.update_errors_popup(action);
@@ -273,20 +285,33 @@ impl ReviewModel {
         }
     }
 
-    fn update_editing(&mut self, action: Action) {
+    fn update_editing(&mut self, action: Action) -> Option<ReviewOutcome> {
         let Mode::Editing { buffer, cursor } = &mut self.mode else {
-            return;
+            return None;
         };
 
         match action {
             Action::Save => {
                 let value = std::mem::take(buffer);
-                self.save_selected_value(&value);
+                let changed = self.save_selected_value(&value);
                 self.mode = Mode::Navigating;
+
+                // Other values are guessed from this one: they must be guessed again
+                if changed && self.is_selected_a_guess_key() {
+                    return Some(ReviewOutcome::Edited(self.store.clone()));
+                }
             }
             Action::Cancel => self.mode = Mode::Navigating,
             action => edit_buffer(buffer, cursor, action),
         }
+
+        None
+    }
+
+    fn is_selected_a_guess_key(&self) -> bool {
+        self.specs
+            .get(self.selected)
+            .is_some_and(|spec| self.guess_keys.contains(&spec.key))
     }
 
     /// Start editing the value of the selected row, with the cursor at its end
@@ -302,11 +327,13 @@ impl ReviewModel {
         }
     }
 
-    /// Set (or unset if empty) the value of the selected row and re-check it
-    fn save_selected_value(&mut self, value: &str) {
+    /// Set (or unset if empty) the value of the selected row and re-check it, returns whether the
+    /// value changed
+    fn save_selected_value(&mut self, value: &str) -> bool {
         let Some(spec) = self.specs.get(self.selected) else {
-            return;
+            return false;
         };
+        let previous_value = self.store.get(spec.key).map(|entry| entry.value.clone());
 
         if value.is_empty() {
             self.store.unset(spec.key);
@@ -319,6 +346,8 @@ impl ReviewModel {
         if let Err(errors) = spec.check(value) {
             self.errors.extend(errors);
         }
+
+        previous_value.as_deref() != value
     }
 
     /// Rows of the table, one per spec in specs order
@@ -1355,6 +1384,90 @@ mod tests {
             let outcome = model.update(Action::Abort);
 
             assert_eq!(Some(ReviewOutcome::Aborted), outcome);
+        }
+    }
+
+    mod guess_keys {
+        use crate::store::Entry;
+
+        use super::*;
+
+        fn model_guessing_from_network() -> ReviewModel {
+            let mut store = Store::default();
+            store.set("network", "preview", Origin::Discovered);
+            store.set("other", "value", Origin::Discovered);
+            let errors = vec![FieldError::new("aggregator", "Aggregator is required")];
+
+            ReviewModel::new(
+                vec![
+                    spec("network", "Network"),
+                    spec("other", "Other"),
+                    spec("aggregator", "Aggregator"),
+                ],
+                store,
+                errors,
+            )
+            .with_guess_keys(&["network"])
+        }
+
+        fn save(model: &mut ReviewModel, input: &str) -> Option<ReviewOutcome> {
+            model.update(Action::Edit);
+            for character in input.chars() {
+                model.update(Action::Input(character));
+            }
+            model.update(Action::Save)
+        }
+
+        #[test]
+        fn saving_a_changed_guess_key_value_ends_the_review_as_edited_despite_errors() {
+            let mut model = model_guessing_from_network();
+
+            let outcome = save(&mut model, "-2");
+
+            let Some(ReviewOutcome::Edited(store)) = outcome else {
+                panic!("Expected Some(Edited), got {outcome:?}");
+            };
+            assert_eq!(
+                Some(Entry {
+                    value: "preview-2".to_string(),
+                    origin: Origin::User,
+                }),
+                store.get("network").cloned()
+            );
+        }
+
+        #[test]
+        fn saving_an_unchanged_guess_key_value_keeps_reviewing() {
+            let mut model = model_guessing_from_network();
+
+            let outcome = save(&mut model, "");
+
+            assert_eq!(None, outcome);
+            assert_eq!(&Mode::Navigating, model.mode());
+        }
+
+        #[test]
+        fn saving_another_value_keeps_reviewing() {
+            let mut model = model_guessing_from_network();
+            model.update(Action::Down);
+
+            let outcome = save(&mut model, "!");
+
+            assert_eq!(None, outcome);
+        }
+
+        #[test]
+        fn starts_on_the_given_row() {
+            let model = model_guessing_from_network().with_selected(1);
+
+            assert_eq!(1, model.selected());
+        }
+
+        #[test]
+        fn starts_on_the_last_row_when_the_given_one_is_out_of_the_table() {
+            let model = model_guessing_from_network().with_selected(10);
+
+            assert_eq!(2, model.selected());
         }
     }
 }

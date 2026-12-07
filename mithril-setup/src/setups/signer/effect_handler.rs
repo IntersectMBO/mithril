@@ -101,8 +101,8 @@ mod tests {
         }
     }
 
-    /// Signer guesser recording the Cardano networks it guesses for, and returning a fixed
-    /// guess following the signer schema
+    /// Signer guesser recording the Cardano networks it guesses for, and returning a guess
+    /// following the signer schema, with an aggregator named after the network
     #[derive(Default)]
     struct SpySignerGuesser {
         guessed_networks: Mutex<Vec<CardanoNetwork>>,
@@ -119,7 +119,10 @@ mod tests {
             self.guessed_networks.lock().unwrap().push(network);
 
             SignerGuess {
-                aggregator_endpoint: Some("https://aggregator.example.com/aggregator".to_string()),
+                aggregator_endpoint: Some(format!(
+                    "https://aggregator.{}.example.com/aggregator",
+                    network.name()
+                )),
                 era_reader_adapter_type: Some("cardano-chain".to_string()),
                 era_reader_adapter_params: Some(
                     r#"{"address":"addr_era","verification_key":"5b_era"}"#.to_string(),
@@ -306,6 +309,29 @@ mod tests {
             Some(Entry {
                 value: "https://my-aggregator.example.com".to_string(),
                 origin: Origin::User,
+            }),
+            store.get(AGGREGATOR_ENDPOINT).cloned()
+        );
+    }
+
+    #[tokio::test]
+    async fn guess_replaces_the_values_guessed_for_the_previous_network() {
+        let guesser = Arc::new(SpySignerGuesser::default());
+        let handler = handler_guessing_with(guesser.clone());
+        let discovered = handler.discover().await.unwrap();
+        let mut store = handler.guess(discovered).await.unwrap();
+
+        store.set(NETWORK, "preprod", Origin::User);
+        let store = handler.guess(store).await.unwrap();
+
+        assert_eq!(
+            vec![CardanoNetwork::Preview, CardanoNetwork::Preprod],
+            guesser.guessed_networks()
+        );
+        assert_eq!(
+            Some(Entry {
+                value: "https://aggregator.preprod.example.com/aggregator".to_string(),
+                origin: Origin::Guessed,
             }),
             store.get(AGGREGATOR_ENDPOINT).cloned()
         );
