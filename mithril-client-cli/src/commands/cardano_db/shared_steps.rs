@@ -2,11 +2,12 @@ use anyhow::{Context, anyhow};
 use chrono::Utc;
 use slog::{Logger, debug, warn};
 use std::path::{Path, PathBuf};
+use thiserror::Error;
 
 use mithril_client::{
     CardanoDatabaseSnapshot, Client, MessageBuilder, MithrilCertificate, MithrilResult,
     cardano_database_client::{ImmutableFileRange, VerifiedDigests},
-    common::{ImmutableFileNumber, MKProof, ProtocolMessage},
+    common::{CardanoDbBeacon, ImmutableFileNumber, MKProof, ProtocolMessage, SignedEntityType},
 };
 
 use crate::utils::{
@@ -18,6 +19,40 @@ pub struct ComputeCardanoDatabaseMessageOptions {
     pub db_dir: PathBuf,
     pub immutable_file_range: ImmutableFileRange,
     pub allow_missing: bool,
+}
+
+/// Error raised when the Cardano database snapshot returned by the aggregator is not the one
+/// certified.
+#[derive(Error, Debug, PartialEq, Eq)]
+pub enum CardanoDatabaseSnapshotBindingError {
+    /// The certificate does not certify the beacon of the snapshot.
+    #[error(
+        "The certificate '{certificate_hash}' does not certify the Cardano database snapshot at beacon '{snapshot_beacon}'"
+    )]
+    BeaconMismatch {
+        /// Hash of the certificate.
+        certificate_hash: String,
+        /// Beacon of the snapshot returned by the aggregator.
+        snapshot_beacon: CardanoDbBeacon,
+    },
+}
+
+/// Check that the certificate certifies a Cardano database at the beacon of the snapshot.
+pub fn check_certificate_certifies_snapshot(
+    certificate: &MithrilCertificate,
+    cardano_database_snapshot: &CardanoDatabaseSnapshot,
+) -> Result<(), CardanoDatabaseSnapshotBindingError> {
+    let certified_signed_entity_type = certificate.signed_entity_type.clone().into_entity();
+    let snapshot_signed_entity_type =
+        SignedEntityType::CardanoDatabase(cardano_database_snapshot.beacon.clone());
+    if certified_signed_entity_type != Some(snapshot_signed_entity_type) {
+        return Err(CardanoDatabaseSnapshotBindingError::BeaconMismatch {
+            certificate_hash: certificate.hash.clone(),
+            snapshot_beacon: cardano_database_snapshot.beacon.clone(),
+        });
+    }
+
+    Ok(())
 }
 
 pub async fn fetch_certificate_and_verifying_chain(
@@ -269,7 +304,7 @@ pub fn log_download_information(
 mod tests {
     use mithril_client::{
         MithrilCertificateMetadata,
-        common::{CardanoDbBeacon, ProtocolMessagePartKey, SignedEntityType, test::Dummy},
+        common::{ProtocolMessagePartKey, test::Dummy},
     };
     use mithril_common::test::TempDir;
 
@@ -307,6 +342,65 @@ mod tests {
             #[cfg(feature = "snark")]
             genesis_schnorr_signature: String::new(),
         }
+    }
+
+    fn snapshot_with_beacon(beacon: CardanoDbBeacon) -> CardanoDatabaseSnapshot {
+        CardanoDatabaseSnapshot {
+            beacon,
+            ..CardanoDatabaseSnapshot::dummy()
+        }
+    }
+
+    #[test]
+    fn check_certificate_certifies_snapshot_accepts_the_beacon_of_the_certificate() {
+        check_certificate_certifies_snapshot(
+            &dummy_certificate(),
+            &snapshot_with_beacon(CardanoDbBeacon::new(10, 100)),
+        )
+        .expect("the snapshot at the beacon of the certificate must be accepted");
+    }
+
+    #[test]
+    fn check_certificate_certifies_snapshot_rejects_another_beacon() {
+        let certificate = dummy_certificate();
+        let other_beacon = CardanoDbBeacon::new(10, 99);
+
+        let error = check_certificate_certifies_snapshot(
+            &certificate,
+            &snapshot_with_beacon(other_beacon.clone()),
+        )
+        .expect_err("a snapshot at another beacon than the certificate must be rejected");
+
+        assert_eq!(
+            error,
+            CardanoDatabaseSnapshotBindingError::BeaconMismatch {
+                certificate_hash: certificate.hash,
+                snapshot_beacon: other_beacon,
+            }
+        );
+    }
+
+    #[test]
+    fn check_certificate_certifies_snapshot_rejects_a_certificate_of_another_signed_entity_type() {
+        let beacon = CardanoDbBeacon::new(10, 100);
+        let certificate = MithrilCertificate {
+            signed_entity_type: SignedEntityType::MithrilStakeDistribution(beacon.epoch).into(),
+            ..dummy_certificate()
+        };
+
+        let error = check_certificate_certifies_snapshot(
+            &certificate,
+            &snapshot_with_beacon(beacon.clone()),
+        )
+        .expect_err("a certificate of another signed entity type must be rejected");
+
+        assert_eq!(
+            error,
+            CardanoDatabaseSnapshotBindingError::BeaconMismatch {
+                certificate_hash: certificate.hash,
+                snapshot_beacon: beacon,
+            }
+        );
     }
 
     #[tokio::test]

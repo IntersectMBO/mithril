@@ -43,7 +43,7 @@ impl FakeAggregator {
         };
 
         let cardano_db_snapshot = Arc::new(RwLock::new(CardanoDatabaseSnapshot {
-            hash: fixture.certificate_hash.to_string(),
+            hash: fixture.snapshot_hash.to_string(),
             certificate_hash: fixture.certificate_hash.to_string(),
             beacon: beacon.clone(),
             ..CardanoDatabaseSnapshot::dummy()
