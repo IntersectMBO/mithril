@@ -19,13 +19,14 @@ use crate::tui::setup_result::{keys as result_keys, view as result_view};
 
 /// Let the user review the store values of the model in a table (blocking), returns the outcome
 /// with the row selected when the review ended
-pub fn review(model: ReviewModel) -> io::Result<(ReviewOutcome, usize)> {
-    let mut terminal = ratatui::try_init()?;
-    let result =
-        TerminalModesGuard::enable().and_then(|_terminal_modes| run_review(&mut terminal, model));
-    ratatui::restore();
-
-    result
+///
+/// The review is drawn in the given session: consecutive reviews in the same session only redraw
+/// the cells that changed, without leaving the screen between them.
+pub fn review(
+    session: &mut TerminalSession,
+    model: ReviewModel,
+) -> io::Result<(ReviewOutcome, usize)> {
+    run_review(&mut session.terminal, model)
 }
 
 fn run_review(
@@ -80,31 +81,41 @@ fn run_result(terminal: &mut DefaultTerminal, setup_result: &SetupResult) -> io:
     }
 }
 
-/// Terminal modes enabled while this guard is alive: mouse capture and bracketed paste
+/// Terminal in which the reviews are drawn, entered while this session is alive
 ///
-/// Without the mouse capture, terminals turn each wheel step into several arrow key presses.
-/// Without the bracketed paste, a pasted text arrives as typed keys, its newlines as `Enter`.
-/// The modes are disabled on drop, also on a panic: the ratatui panic hook does not disable them,
-/// which would leave the terminal printing escape sequences on each mouse move or paste.
-struct TerminalModesGuard;
+/// Entering it switches to the alternate screen in raw mode, with mouse capture and bracketed
+/// paste. Without the mouse capture, terminals turn each wheel step into several arrow key
+/// presses. Without the bracketed paste, a pasted text arrives as typed keys, its newlines as
+/// `Enter`.
+///
+/// The terminal is restored on drop, also on a panic: the ratatui panic hook restores the screen
+/// but does not disable the modes, which would leave the terminal printing escape sequences on
+/// each mouse move or paste.
+pub struct TerminalSession {
+    terminal: DefaultTerminal,
+}
 
-impl TerminalModesGuard {
-    fn enable() -> io::Result<Self> {
-        // Created first, so the modes are disabled when dropped if enabling one of them fails
-        let modes = Self;
+impl TerminalSession {
+    /// Enter the terminal of the reviews
+    pub fn enter() -> io::Result<Self> {
+        // Created first, so the terminal is restored when dropped if enabling a mode fails
+        let session = Self {
+            terminal: ratatui::try_init()?,
+        };
         execute!(stdout(), EnableMouseCapture)?;
         // Not supported by every terminal (e.g. legacy Windows consoles), a paste then arrives
         // as typed keys
         let _ = execute!(stdout(), EnableBracketedPaste);
 
-        Ok(modes)
+        Ok(session)
     }
 }
 
-impl Drop for TerminalModesGuard {
+impl Drop for TerminalSession {
     fn drop(&mut self) {
         // Nothing else can be done if it fails while dropping
         let _ = execute!(stdout(), DisableBracketedPaste);
         let _ = execute!(stdout(), DisableMouseCapture);
+        ratatui::restore();
     }
 }
