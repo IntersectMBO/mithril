@@ -164,6 +164,10 @@ impl CardanoDatabaseClient {
     }
 
     /// Get the given Cardano database data by hash
+    ///
+    /// A [CardanoDatabaseSnapshotHashError](crate::cardano_database_client::CardanoDatabaseSnapshotHashError)
+    /// is returned when the hash is not a valid hexadecimal hash, or when the aggregator returns
+    /// another snapshot than the one requested.
     pub async fn get(&self, hash: &str) -> MithrilResult<Option<CardanoDatabaseSnapshot>> {
         self.artifact_retriever.get(hash).await
     }

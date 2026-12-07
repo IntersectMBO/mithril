@@ -181,6 +181,7 @@ mod statistics;
 #[cfg(test)]
 pub(crate) use api::test_dependency_injector::CardanoDatabaseClientDependencyInjector;
 pub use api::{CardanoDatabaseAggregatorRequest, CardanoDatabaseClient};
+pub use fetch::CardanoDatabaseSnapshotHashError;
 
 cfg_fs! {
     mod immutable_file_range;

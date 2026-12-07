@@ -24,7 +24,8 @@ async fn cardano_db_snapshot_list_get_download_verify() {
         let signer = ManifestSigner::create_deterministic_signer();
         (signer.secret_key(), signer.verification_key())
     };
-    let cardano_db_snapshot_hash = "cardano_db_snapshot_hash";
+    let cardano_db_snapshot_hash =
+        "5f2a9c0b7d3e4f1a8b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a";
     let certificate_hash = "certificate_hash";
     let cardano_db = DummyCardanoDbBuilder::new("cardano_db_snapshot_list_get_download_verify_db")
         .with_immutables(&[0, 1, 2, 3, 4])
