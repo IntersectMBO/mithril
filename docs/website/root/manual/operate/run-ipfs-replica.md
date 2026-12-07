@@ -119,7 +119,8 @@ DEPLOYMENT=docker IPNS_NAME=**YOUR_IPNS_NAME** bash setup_ipfs_replica.sh
 The script also supports these optional variables:
 
 - `PUBLIC_IP_ADDRESS`: the **public** IPv4 or IPv6 address announced by the node, if the machine is behind a NAT
-- `KUBO_VERSION`: the Kubo version to install (`v0.43.1` by default).
+- `KUBO_VERSION`: the Kubo version to install (`v0.43.1` by default)
+- `PROVIDE_WATCHDOG`: `true` to restart the node when its DHT provide workers stay stuck (`false` by default, recommended, see the [Provide watchdog](#provide-watchdog) section).
 
 Run `bash setup_ipfs_replica.sh --help` to display all the variables.
 
@@ -544,6 +545,108 @@ EOF'
 ```
 
 Then, create the timer and start the replication as described in the [Set up the replication service](#set-up-the-replication-service) section, starting from the creation of the `/etc/systemd/system/mithril-ipfs-replication.timer` file.
+
+### Provide watchdog
+
+The provide watchdog is optional, and recommended. It works around an issue of Kubo, tracked in the Mithril issue [#3728](https://github.com/IntersectMBO/mithril/issues/3728), where a peer of the IPFS network that stops reading the provider records sent by the node blocks some DHT provide workers forever. The blocks of the archives handled by these workers are then no longer announced, and clients cannot find them on your replica.
+
+Every 15 minutes, the watchdog reads the number of active periodic provide workers. When at least 2 of them have stayed busy for 6 hours, which never happens on a healthy node, it shuts the node down so that the service or the container restarts it. It postpones the restart while archives are being pinned by the replication.
+
+:::info
+
+The setup script installs the watchdog when it is run with `PROVIDE_WATCHDOG=true`. The following steps install it on an existing replica.
+
+:::
+
+Create a `provide-watchdog.sh` script, with the path of your deployment:
+
+- Binary deployment: `/opt/mithril-ipfs/provide-watchdog.sh`
+- Docker deployment: `/opt/mithril-ipfs/container-init.d/90-provide-watchdog.sh`, run by the container before it starts the Kubo node.
+
+```bash
+sudo tee **WATCHDOG_SCRIPT_PATH** > /dev/null << "EOF"
+#!/bin/sh
+
+# TEMPORARY workaround for #3728, remove once Kubo ships a go-libp2p-kad-dht fix: a DHT stream write
+# without deadline can block provide workers forever. Shuts the node down, to be restarted, when at
+# least 2 periodic provide workers have stayed busy for 6 hours, which never happens on a healthy node,
+# unless archives are being uploaded to or pinned by the node.
+
+# Runs an ipfs command against the node, authenticated when the RPC API requires a token
+ipfs_cli() {
+  ipfs --timeout=60s ${IPFS_RPC_AUTH_TOKEN:+--api-auth "bearer:${IPFS_RPC_AUTH_TOKEN}"} "$@"
+}
+
+# Succeeds when one of the RPC commands used to upload or pin the archives is running
+uploading() {
+  ipfs_cli diag cmds 2>/dev/null \
+    | awk '$2 == "true" && ($1 == "add" || $1 ~ /^files\// || $1 ~ /^pin\// || $1 == "name/publish") { found = 1 } END { exit !found }'
+}
+
+# The check loop runs in the background so that the node start is not blocked, and it stops with the
+# node (Docker container or systemd service)
+(
+  busy_checks=0
+  # Every 15 minutes, count the consecutive checks with at least 2 active periodic provide workers
+  while sleep 900; do
+    active=$(ipfs_cli provide stat --all 2>/dev/null | awk '$1 == "Active:" { print $2; exit }')
+    if [ "${active:-0}" -ge 2 ]; then busy_checks=$((busy_checks + 1)); else busy_checks=0; fi
+    # 24 consecutive checks cover 6 hours
+    [ "$busy_checks" -ge 24 ] || continue
+    # Check twice to avoid shutting down in the short gap between two RPC calls of the same upload,
+    # a postponed restart is attempted again at the next check
+    if uploading || { sleep 30; uploading; }; then
+      echo "provide-watchdog: ${active} periodic provide workers busy for 6 hours, restart postponed as an upload or a pin is running"
+      continue
+    fi
+    echo "provide-watchdog: ${active} periodic provide workers busy for 6 hours, shutting down the node to restart it"
+    # The daemon exits and is started again by the restart policy of its Docker container or systemd service
+    ipfs_cli shutdown
+  done
+) &
+EOF
+sudo chmod 755 **WATCHDOG_SCRIPT_PATH**
+```
+
+#### Start the watchdog with the binary deployment
+
+Add these lines to the `[Service]` section of the `/etc/systemd/system/mithril-ipfs.service` file, after the `ExecStart` line, so that the service starts the watchdog along the Kubo node, and stops it with the node:
+
+```bash
+Environment=PATH=/opt/mithril-ipfs:/usr/bin:/bin
+ExecStartPost=/opt/mithril-ipfs/provide-watchdog.sh
+```
+
+Then, reload the service configuration and restart the service:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart mithril-ipfs
+```
+
+The watchdog logs its messages with a `provide-watchdog:` prefix in the logs of the service:
+
+```bash
+journalctl -u mithril-ipfs | grep provide-watchdog
+```
+
+#### Start the watchdog with the Docker deployment
+
+Restart the container, which runs the scripts of the `/opt/mithril-ipfs/container-init.d` directory at its start:
+
+```bash
+docker restart mithril-ipfs
+```
+
+The watchdog logs its messages with a `provide-watchdog:` prefix in the logs of the container:
+
+```bash
+docker logs mithril-ipfs 2>&1 | grep provide-watchdog
+```
+
+#### Remove the watchdog
+
+Once a Kubo release fixes the issue, remove the script, the `Environment=PATH` and `ExecStartPost` lines of the service with the binary deployment, then restart the service or the container as above.
 
 ### Manual verification
 
