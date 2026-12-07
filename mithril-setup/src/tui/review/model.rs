@@ -100,6 +100,13 @@ pub enum Mode {
         /// Position of the chosen field in the list of the rows in error
         selected: usize,
     },
+
+    /// Telling the user a message in a popup, ie: why the discovery failed, opened when the
+    /// review starts
+    NoticePopup {
+        /// Message told to the user
+        message: String,
+    },
 }
 
 /// Buttons below the review table
@@ -192,6 +199,14 @@ impl ReviewModel {
         self
     }
 
+    /// Start the review with the given message told in a popup, closed to review the values
+    pub fn with_notice(mut self, message: &str) -> Self {
+        self.mode = Mode::NoticePopup {
+            message: message.to_string(),
+        };
+        self
+    }
+
     /// Start the review on the given row, or on the last one when it is out of the table
     pub fn with_selected(mut self, selected: usize) -> Self {
         self.selected = selected.min(self.specs.len().saturating_sub(1));
@@ -233,6 +248,12 @@ impl ReviewModel {
             Mode::OnButton(_) => self.update_on_button(action),
             Mode::ErrorsPopup { .. } => {
                 self.update_errors_popup(action);
+                None
+            }
+            Mode::NoticePopup { .. } => {
+                if action == Action::ClosePopup {
+                    self.mode = Mode::Navigating;
+                }
                 None
             }
         }
@@ -1400,6 +1421,64 @@ mod tests {
             let outcome = model.update(Action::Abort);
 
             assert_eq!(Some(ReviewOutcome::Aborted), outcome);
+        }
+    }
+
+    mod notice_popup {
+        use super::*;
+
+        fn model_with_notice() -> ReviewModel {
+            ReviewModel::new(
+                vec![spec("a", "A"), spec("b", "B")],
+                Store::default(),
+                vec![],
+            )
+            .with_notice("No running Cardano node found")
+        }
+
+        #[test]
+        fn starts_with_the_notice_popup_opened_on_the_given_message() {
+            assert_eq!(
+                &Mode::NoticePopup {
+                    message: "No running Cardano node found".to_string()
+                },
+                model_with_notice().mode()
+            );
+        }
+
+        #[test]
+        fn close_popup_closes_the_notice_and_goes_back_to_the_table() {
+            let mut model = model_with_notice();
+
+            let outcome = model.update(Action::ClosePopup);
+
+            assert_eq!(None, outcome);
+            assert_eq!(&Mode::Navigating, model.mode());
+            assert_eq!(0, model.selected());
+        }
+
+        #[test]
+        fn other_actions_keep_the_notice_opened() {
+            let mut model = model_with_notice();
+
+            for action in [Action::Down, Action::Edit, Action::FocusContinue] {
+                let outcome = model.update(action.clone());
+
+                assert_eq!(None, outcome, "for {action:?}");
+                assert!(
+                    matches!(model.mode(), Mode::NoticePopup { .. }),
+                    "for {action:?}, got {:?}",
+                    model.mode()
+                );
+            }
+            assert_eq!(0, model.selected());
+        }
+
+        #[test]
+        fn abort_ends_the_review_from_the_notice() {
+            let mut model = model_with_notice();
+
+            assert_eq!(Some(ReviewOutcome::Aborted), model.update(Action::Abort));
         }
     }
 

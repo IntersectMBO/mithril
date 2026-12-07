@@ -36,6 +36,8 @@ pub fn to_action(key: KeyEvent, mode: &Mode) -> Option<Action> {
         (Mode::ErrorsPopup { .. }, NONE, Enter) => Some(Action::GoToField),
         (Mode::ErrorsPopup { .. }, NONE, Esc) => Some(Action::ClosePopup),
 
+        (Mode::NoticePopup { .. }, NONE, Enter | Esc) => Some(Action::ClosePopup),
+
         (Mode::Editing { .. }, NONE | SHIFT | ALTGR, Char(character)) => {
             Some(Action::Input(character))
         }
@@ -62,7 +64,10 @@ pub fn to_action(key: KeyEvent, mode: &Mode) -> Option<Action> {
 pub fn paste_to_action(text: String, mode: &Mode) -> Option<Action> {
     match mode {
         Mode::Editing { .. } => Some(Action::Paste(text)),
-        Mode::Navigating | Mode::OnButton(_) | Mode::ErrorsPopup { .. } => None,
+        Mode::Navigating
+        | Mode::OnButton(_)
+        | Mode::ErrorsPopup { .. }
+        | Mode::NoticePopup { .. } => None,
     }
 }
 
@@ -100,6 +105,25 @@ mod tests {
             buffer: String::new(),
             cursor: 0,
         }
+    }
+
+    #[test]
+    fn notice_popup_keys() {
+        let mode = Mode::NoticePopup {
+            message: "No running Cardano node found".to_string(),
+        };
+
+        assert_eq!(
+            Some(Action::ClosePopup),
+            to_action(key(KeyCode::Enter), &mode)
+        );
+        assert_eq!(
+            Some(Action::ClosePopup),
+            to_action(key(KeyCode::Esc), &mode)
+        );
+        assert_eq!(Some(Action::Abort), to_action(ctrl('c'), &mode));
+        assert_eq!(None, to_action(key(KeyCode::Down), &mode));
+        assert_eq!(None, paste_to_action("text".to_string(), &mode));
     }
 
     #[test]
