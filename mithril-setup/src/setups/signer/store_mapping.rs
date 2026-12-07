@@ -12,6 +12,11 @@ use crate::setups::signer::{
 };
 use crate::store::{Origin, Store};
 
+/// Keys of the store values the signer values are guessed from: the Cardano network
+///
+/// See [network_from_store].
+pub const SIGNER_GUESS_KEYS: [&str; 2] = [NETWORK, NETWORK_MAGIC];
+
 /// Store holding the facts discovered about the Cardano node, as [Origin::Discovered] values
 ///
 /// A fact that was not discovered leaves its key unset.
@@ -45,20 +50,30 @@ pub fn discovered_store(discovery: &CardanoDiscovery) -> Store {
 /// Cardano network of the store, read from its network magic, or from its network name when the
 /// magic is not set or is not a number
 ///
+/// A network name set by the user is preferred over a magic that is not, so that changing the
+/// network in the review is not overridden by the discovered magic.
+///
 /// `None` when neither gives a network, ie: a `private` network without its magic.
 pub fn network_from_store(store: &Store) -> Option<CardanoNetwork> {
-    let value = |key| store.get(key).map(|entry| entry.value.trim());
+    let entry = |key| store.get(key);
+    let from_magic = entry(NETWORK_MAGIC)
+        .and_then(|magic| magic.value.trim().parse().ok())
+        .map(CardanoNetwork::from_magic);
+    let from_name = entry(NETWORK).and_then(|name| CardanoNetwork::from_name(name.value.trim()));
 
-    value(NETWORK_MAGIC)
-        .and_then(|magic| magic.parse().ok())
-        .map(CardanoNetwork::from_magic)
-        .or_else(|| value(NETWORK).and_then(CardanoNetwork::from_name))
+    let is_user_value = |key| entry(key).is_some_and(|entry| entry.origin == Origin::User);
+    if is_user_value(NETWORK) && !is_user_value(NETWORK_MAGIC) && from_name.is_some() {
+        return from_name;
+    }
+
+    from_magic.or(from_name)
 }
 
 /// Store with the guessed values written as [Origin::Guessed] values
 ///
 /// A guessed value is written only on a key that is unset or already guessed, so that the
-/// discovered and user values are kept. A value that can't be guessed leaves its key as is.
+/// discovered and user values are kept. A value that can't be guessed unsets a previously guessed
+/// value, so that a value guessed for another network is not kept.
 pub fn apply_guess(mut store: Store, guess: &SignerGuess) -> Store {
     let values = [
         (AGGREGATOR_ENDPOINT, guess.aggregator_endpoint.clone()),
@@ -92,10 +107,12 @@ pub fn apply_guess(mut store: Store, guess: &SignerGuess) -> Store {
 
     for (key, value) in values {
         let replaceable = store.get(key).is_none_or(|entry| entry.origin == Origin::Guessed);
-        if let Some(value) = value
-            && replaceable
-        {
-            store.set(key, &value, Origin::Guessed);
+        if !replaceable {
+            continue;
+        }
+        match value {
+            Some(value) => store.set(key, &value, Origin::Guessed),
+            None => store.unset(key),
         }
     }
 
@@ -226,6 +243,33 @@ mod tests {
     }
 
     #[test]
+    fn network_from_store_prefers_a_user_name_over_a_discovered_magic() {
+        let mut store = Store::default();
+        store.set(NETWORK_MAGIC, "2", Origin::Discovered);
+        store.set(NETWORK, "preprod", Origin::User);
+
+        assert_eq!(Some(CardanoNetwork::Preprod), network_from_store(&store));
+    }
+
+    #[test]
+    fn network_from_store_prefers_a_user_magic_over_a_discovered_name() {
+        let mut store = Store::default();
+        store.set(NETWORK, "preview", Origin::Discovered);
+        store.set(NETWORK_MAGIC, "4", Origin::User);
+
+        assert_eq!(Some(CardanoNetwork::Private(4)), network_from_store(&store));
+    }
+
+    #[test]
+    fn network_from_store_falls_back_on_the_discovered_magic_when_the_user_name_is_private() {
+        let mut store = Store::default();
+        store.set(NETWORK_MAGIC, "4", Origin::Discovered);
+        store.set(NETWORK, "private", Origin::User);
+
+        assert_eq!(Some(CardanoNetwork::Private(4)), network_from_store(&store));
+    }
+
+    #[test]
     fn network_from_store_is_none_without_usable_value() {
         for values in [
             &[][..],
@@ -341,6 +385,49 @@ mod tests {
             store.get(AGGREGATOR_ENDPOINT).cloned()
         );
         assert_eq!(guessed("60000"), store.get(RUN_INTERVAL).cloned());
+    }
+
+    #[test]
+    fn unsets_previously_guessed_values_missing_from_the_guess() {
+        let mut store = Store::default();
+        store.set(
+            AGGREGATOR_ENDPOINT,
+            "https://aggregator.preview.example.com",
+            Origin::Guessed,
+        );
+
+        let store = apply_guess(
+            store,
+            &SignerGuess {
+                aggregator_endpoint: None,
+                ..full_guess()
+            },
+        );
+
+        assert_eq!(None, store.get(AGGREGATOR_ENDPOINT));
+    }
+
+    #[test]
+    fn keeps_user_values_missing_from_the_guess() {
+        let mut store = Store::default();
+        store.set(
+            AGGREGATOR_ENDPOINT,
+            "https://my-aggregator.example.com",
+            Origin::User,
+        );
+
+        let store = apply_guess(
+            store,
+            &SignerGuess {
+                aggregator_endpoint: None,
+                ..full_guess()
+            },
+        );
+
+        assert_eq!(
+            Some(Origin::User),
+            store.get(AGGREGATOR_ENDPOINT).map(|entry| entry.origin)
+        );
     }
 
     #[test]
