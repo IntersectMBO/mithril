@@ -52,6 +52,9 @@ pub enum Event {
     /// The user reviewed and confirmed the store, or the reason of the review failure
     Reviewed(Result<Store, String>),
 
+    /// The user changed, in the review, a value that other values are guessed from
+    Edited(Store),
+
     /// The reviewed store is valid, or the list of validation errors
     Validated(Result<(), Vec<FieldError>>),
 
@@ -122,6 +125,11 @@ pub fn transition(state: &State, event: Event) -> Result<(State, Option<Effect>)
             State::Validating(store.clone()),
             Some(Effect::Validate(store)),
         )),
+
+        // The values guessed from the edited value are guessed again, then reviewed again
+        (State::Reviewing(_), Event::Edited(store)) => {
+            Ok((State::Guessing(store.clone()), Some(Effect::Guess(store))))
+        }
 
         (State::Reviewing(_), Event::Reviewed(Err(reason))) => Ok((State::Failed(reason), None)),
 
@@ -258,6 +266,16 @@ mod tests {
 
         assert_eq!(
             Ok((State::Validating(store()), Some(Effect::Validate(store())))),
+            result
+        );
+    }
+
+    #[test]
+    fn reviewing_edited_goes_to_guessing_and_requests_guess() {
+        let result = transition(&State::Reviewing(store()), Event::Edited(store()));
+
+        assert_eq!(
+            Ok((State::Guessing(store()), Some(Effect::Guess(store())))),
             result
         );
     }
