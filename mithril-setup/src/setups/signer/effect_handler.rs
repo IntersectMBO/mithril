@@ -5,25 +5,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::discovery::cardano::{CardanoDiscoverer, NodeDiscoverer};
+use crate::guessing::{MithrilNetworksSignerGuesser, SignerGuesser};
 use crate::runner::{EffectHandler, SetupResult};
 use crate::schema::{FieldError, check_store};
-use crate::setups::signer::{
-    AGGREGATOR_ENDPOINT, DATA_STORES_DIRECTORY, ENABLE_METRICS_SERVER, ERA_READER_ADAPTER_PARAMS,
-    ERA_READER_ADAPTER_TYPE, METRICS_SERVER_IP, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
-    RUN_INTERVAL, STORE_RETENTION_LIMIT, discovered_store, signer_schema,
-};
-use crate::store::{Origin, Store};
-
-/// Era reader adapter parameters of the pre-release-preview network (`era.addr` and `era.vkey` in
-/// `mithril-infra/configuration/pre-release-preview`), a long value
-// Placeholder until the real guessing is implemented
-const ERA_READER_ADAPTER_PARAMS_EXAMPLE: &str = r#"{"address": "addr_test1qrv5xfwh043mlc3vk5d97s4nmhxu7cmleyssvhx37gkfyejfe8d38v3vsfgetjafgrsdc49krug8wf04h5rmtengtejqlxrksk", "verification_key": "5b35352c3232382c3134342c38372c3133382c3133362c34382c382c31342c3138372c38352c3134382c39372c3233322c3235352c3232392c33382c3234342c3234372c3230342c3139382c31332c33312c3232322c32352c3136342c35322c3130322c39312c3132302c3230382c3134375d"}"#;
-
-/// Protocol configuration reader adapter configuration of the pre-release-preview network
-/// (`protocol-config.addr` and `protocol-config.vkey` in
-/// `mithril-infra/configuration/pre-release-preview`)
-// Placeholder until the real guessing is implemented
-const PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG_EXAMPLE: &str = r#"{"type": "cardano-chain", "address": "addr_test1vzr8zwqdyj6egxe28gqvhrf760ulczljzkqyglltlpj7y2cuf2zka", "verification_key": "5b37372c3138332c3137312c3230312c31362c3231322c3234322c3131372c3232352c382c31322c3235332c36312c3233302c3133392c34372c3232332c3234362c3230322c38312c3139332c3230352c3235322c3134342c3234302c3131322c36302c3133392c3230372c32352c3131382c3232355d"}"#;
+use crate::setups::signer::{apply_guess, discovered_store, network_from_store, signer_schema};
+use crate::store::Store;
 
 /// Result shown once the setup script is generated
 pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
@@ -35,17 +21,26 @@ pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
 /// Effect handler performing the I/O needed to setup a Mithril signer
 pub struct SignerEffectHandler {
     discoverer: Arc<dyn NodeDiscoverer>,
+    guesser: Arc<dyn SignerGuesser>,
 }
 
 impl SignerEffectHandler {
-    /// Create an effect handler discovering the Cardano node with the given discoverer
-    pub fn new(discoverer: Arc<dyn NodeDiscoverer>) -> Self {
-        Self { discoverer }
+    /// Create an effect handler discovering the Cardano node with the given discoverer, and
+    /// guessing the signer values with the given guesser
+    pub fn new(discoverer: Arc<dyn NodeDiscoverer>, guesser: Arc<dyn SignerGuesser>) -> Self {
+        Self {
+            discoverer,
+            guesser,
+        }
     }
 
-    /// Create an effect handler discovering the Cardano node running on the Linux host
+    /// Create an effect handler discovering the Cardano node running on the Linux host, and
+    /// guessing the signer values from the Mithril networks embedded at build time
     pub fn host() -> Self {
-        Self::new(Arc::new(CardanoDiscoverer::host()))
+        Self::new(
+            Arc::new(CardanoDiscoverer::host()),
+            Arc::new(MithrilNetworksSignerGuesser::embedded()),
+        )
     }
 }
 
@@ -59,29 +54,14 @@ impl EffectHandler for SignerEffectHandler {
             .map_err(|error| format!("{:#}", anyhow::Error::from(error)))
     }
 
-    async fn guess(&self, mut store: Store) -> Result<Store, String> {
-        // Hardcoded values until the real guessing is implemented
-        for (key, value) in [
-            (
-                AGGREGATOR_ENDPOINT,
-                "https://aggregator.pre-release-preview.api.mithril.network/aggregator",
-            ),
-            (ERA_READER_ADAPTER_TYPE, "cardano-chain"),
-            (ERA_READER_ADAPTER_PARAMS, ERA_READER_ADAPTER_PARAMS_EXAMPLE),
-            (
-                PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
-                PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG_EXAMPLE,
-            ),
-            (DATA_STORES_DIRECTORY, "/opt/mithril/stores"),
-            (STORE_RETENTION_LIMIT, "5"),
-            (RUN_INTERVAL, "60000"),
-            (ENABLE_METRICS_SERVER, "true"),
-            (METRICS_SERVER_IP, "0.0.0.0"),
-        ] {
-            store.set(key, value, Origin::Guessed);
-        }
+    async fn guess(&self, store: Store) -> Result<Store, String> {
+        // Without a Cardano network, nothing can be guessed: the review asks for the values
+        let Some(network) = network_from_store(&store) else {
+            return Ok(store);
+        };
+        let guess = self.guesser.guess(network);
 
-        Ok(store)
+        Ok(apply_guess(store, &guess))
     }
 
     async fn validate(&self, store: Store) -> Result<(), Vec<FieldError>> {
@@ -97,15 +77,17 @@ impl EffectHandler for SignerEffectHandler {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Mutex;
 
     use anyhow::anyhow;
 
     use crate::discovery::cardano::{CardanoDiscovery, CardanoDiscoveryError};
-    use crate::guessing::CardanoNetwork;
+    use crate::guessing::{CardanoNetwork, SignerGuess};
     use crate::setups::signer::{
-        CARDANO_NODE_SOCKET_PATH, DB_DIRECTORY, NETWORK, OPERATIONAL_CERTIFICATE_PATH,
+        AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DB_DIRECTORY, NETWORK, NETWORK_MAGIC,
+        OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
     };
-    use crate::store::Entry;
+    use crate::store::{Entry, Origin};
 
     use super::*;
 
@@ -119,10 +101,56 @@ mod tests {
         }
     }
 
+    /// Signer guesser recording the Cardano networks it guesses for, and returning a fixed
+    /// guess following the signer schema
+    #[derive(Default)]
+    struct SpySignerGuesser {
+        guessed_networks: Mutex<Vec<CardanoNetwork>>,
+    }
+
+    impl SpySignerGuesser {
+        fn guessed_networks(&self) -> Vec<CardanoNetwork> {
+            self.guessed_networks.lock().unwrap().clone()
+        }
+    }
+
+    impl SignerGuesser for SpySignerGuesser {
+        fn guess(&self, network: CardanoNetwork) -> SignerGuess {
+            self.guessed_networks.lock().unwrap().push(network);
+
+            SignerGuess {
+                aggregator_endpoint: Some("https://aggregator.example.com/aggregator".to_string()),
+                era_reader_adapter_type: Some("cardano-chain".to_string()),
+                era_reader_adapter_params: Some(
+                    r#"{"address":"addr_era","verification_key":"5b_era"}"#.to_string(),
+                ),
+                protocol_configuration_reader_adapter_config: Some(
+                    r#"{"type":"cardano-chain","address":"addr_pc","verification_key":"5b_pc"}"#
+                        .to_string(),
+                ),
+                data_stores_directory: "/opt/mithril/stores".to_string(),
+                store_retention_limit: 5,
+                run_interval: 60000,
+                enable_metrics_server: true,
+                metrics_server_ip: "0.0.0.0".to_string(),
+            }
+        }
+    }
+
     fn handler_discovering(
         discover: fn() -> Result<CardanoDiscovery, CardanoDiscoveryError>,
     ) -> SignerEffectHandler {
-        SignerEffectHandler::new(Arc::new(StubNodeDiscoverer(discover)))
+        SignerEffectHandler::new(
+            Arc::new(StubNodeDiscoverer(discover)),
+            Arc::new(SpySignerGuesser::default()),
+        )
+    }
+
+    fn handler_guessing_with(guesser: Arc<SpySignerGuesser>) -> SignerEffectHandler {
+        SignerEffectHandler::new(
+            Arc::new(StubNodeDiscoverer(discovery_without_certificate)),
+            guesser,
+        )
     }
 
     /// Discovery of a preview block producer whose operational certificate was not found
@@ -230,6 +258,57 @@ mod tests {
         assert_eq!(Some(Origin::Discovered), origin(CARDANO_NODE_SOCKET_PATH));
         assert_eq!(Some(Origin::Discovered), origin(NETWORK));
         assert_eq!(Some(Origin::Guessed), origin(AGGREGATOR_ENDPOINT));
+    }
+
+    #[tokio::test]
+    async fn guess_passes_the_network_of_the_store_to_the_guesser() {
+        let guesser = Arc::new(SpySignerGuesser::default());
+        let mut store = Store::default();
+        store.set(NETWORK_MAGIC, "1", Origin::Discovered);
+
+        let store = handler_guessing_with(guesser.clone()).guess(store).await.unwrap();
+
+        assert_eq!(vec![CardanoNetwork::Preprod], guesser.guessed_networks());
+        assert_eq!(
+            Some(Origin::Guessed),
+            store.get(RUN_INTERVAL).map(|entry| entry.origin)
+        );
+    }
+
+    #[tokio::test]
+    async fn guess_leaves_the_store_unchanged_and_skips_the_guesser_without_network() {
+        let guesser = Arc::new(SpySignerGuesser::default());
+        let mut store = Store::default();
+        store.set(NETWORK, "private", Origin::User);
+
+        let guessed = handler_guessing_with(guesser.clone())
+            .guess(store.clone())
+            .await
+            .unwrap();
+
+        assert_eq!(store, guessed);
+        assert_eq!(Vec::<CardanoNetwork>::new(), guesser.guessed_networks());
+    }
+
+    #[tokio::test]
+    async fn guess_keeps_the_user_values() {
+        let mut store = Store::default();
+        store.set(NETWORK, "preview", Origin::User);
+        store.set(
+            AGGREGATOR_ENDPOINT,
+            "https://my-aggregator.example.com",
+            Origin::User,
+        );
+
+        let store = handler().guess(store).await.unwrap();
+
+        assert_eq!(
+            Some(Entry {
+                value: "https://my-aggregator.example.com".to_string(),
+                origin: Origin::User,
+            }),
+            store.get(AGGREGATOR_ENDPOINT).cloned()
+        );
     }
 
     #[tokio::test]
