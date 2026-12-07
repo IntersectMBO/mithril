@@ -69,6 +69,41 @@ pub fn network_from_store(store: &Store) -> Option<CardanoNetwork> {
     from_magic.or(from_name)
 }
 
+/// Store with the network name and magic linked: the one set by the user gives the other, as an
+/// [Origin::Guessed] value
+///
+/// A `private` name does not give a magic, so the magic is kept. A magic that is not a known
+/// network gives the `private` name. A store without a usable user value is kept: the review
+/// demotes the user value of the other key when one is changed, see
+/// [SIGNER_GUESS_KEYS].
+pub fn link_network(mut store: Store) -> Store {
+    let user_value = |key| {
+        store
+            .get(key)
+            .filter(|entry| entry.origin == Origin::User)
+            .map(|entry| entry.value.trim().to_string())
+    };
+
+    let linked = if let Some(magic) = user_value(NETWORK_MAGIC) {
+        magic.parse().ok().map(|magic| {
+            (
+                NETWORK,
+                CardanoNetwork::from_magic(magic).name().to_string(),
+            )
+        })
+    } else if let Some(name) = user_value(NETWORK) {
+        CardanoNetwork::from_name(&name).map(|network| (NETWORK_MAGIC, network.magic().to_string()))
+    } else {
+        None
+    };
+
+    if let Some((key, value)) = linked {
+        store.set(key, &value, Origin::Guessed);
+    }
+
+    store
+}
+
 /// Store with the guessed values written as [Origin::Guessed] values
 ///
 /// A guessed value is written only on a key that is unset or already guessed, so that the
@@ -281,6 +316,98 @@ mod tests {
                 network_from_store(&store_with(values)),
                 "for {values:?}"
             );
+        }
+    }
+
+    mod link_network {
+        use super::*;
+
+        fn link(values: &[(&str, &str, Origin)]) -> Store {
+            let mut store = Store::default();
+            for (key, value, origin) in values {
+                store.set(key, value, *origin);
+            }
+
+            link_network(store)
+        }
+
+        fn guessed(value: &str) -> Option<Entry> {
+            Some(Entry {
+                value: value.to_string(),
+                origin: Origin::Guessed,
+            })
+        }
+
+        #[test]
+        fn sets_the_magic_of_a_known_network_name_set_by_the_user() {
+            let store = link(&[
+                (NETWORK, "preprod", Origin::User),
+                (NETWORK_MAGIC, "2", Origin::Discovered),
+            ]);
+
+            assert_eq!(guessed("1"), store.get(NETWORK_MAGIC).cloned());
+        }
+
+        #[test]
+        fn keeps_the_magic_when_the_user_sets_a_private_network_name() {
+            let store = link(&[
+                (NETWORK, "private", Origin::User),
+                (NETWORK_MAGIC, "2", Origin::Discovered),
+            ]);
+
+            assert_eq!(discovered("2"), store.get(NETWORK_MAGIC).cloned());
+        }
+
+        #[test]
+        fn sets_the_name_of_a_known_magic_set_by_the_user() {
+            let store = link(&[
+                (NETWORK, "preprod", Origin::Discovered),
+                (NETWORK_MAGIC, "2", Origin::User),
+            ]);
+
+            assert_eq!(guessed("preview"), store.get(NETWORK).cloned());
+        }
+
+        #[test]
+        fn sets_a_private_name_for_an_unknown_magic_set_by_the_user() {
+            let store = link(&[
+                (NETWORK, "preprod", Origin::Discovered),
+                (NETWORK_MAGIC, "4", Origin::User),
+            ]);
+
+            assert_eq!(guessed("private"), store.get(NETWORK).cloned());
+        }
+
+        #[test]
+        fn sets_the_counterpart_when_it_is_unset() {
+            let store = link(&[(NETWORK, "preview", Origin::User)]);
+
+            assert_eq!(guessed("2"), store.get(NETWORK_MAGIC).cloned());
+        }
+
+        #[test]
+        fn keeps_the_store_without_a_usable_user_value() {
+            for values in [
+                &[
+                    (NETWORK, "preprod", Origin::Discovered),
+                    (NETWORK_MAGIC, "2", Origin::Discovered),
+                ][..],
+                &[
+                    (NETWORK, "preprod", Origin::Discovered),
+                    (NETWORK_MAGIC, "not a number", Origin::User),
+                ][..],
+                &[
+                    (NETWORK, "unknown", Origin::User),
+                    (NETWORK_MAGIC, "2", Origin::Discovered),
+                ][..],
+            ] {
+                let mut expected = Store::default();
+                for (key, value, origin) in values {
+                    expected.set(key, value, *origin);
+                }
+
+                assert_eq!(expected, link(values), "for {values:?}");
+            }
         }
     }
 

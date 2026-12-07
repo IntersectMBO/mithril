@@ -298,6 +298,7 @@ impl ReviewModel {
 
                 // Other values are guessed from this one: they must be guessed again
                 if changed && self.is_selected_a_guess_key() {
+                    self.demote_the_other_guess_keys();
                     return Some(ReviewOutcome::Edited(self.store.clone()));
                 }
             }
@@ -312,6 +313,21 @@ impl ReviewModel {
         self.specs
             .get(self.selected)
             .is_some_and(|spec| self.guess_keys.contains(&spec.key))
+    }
+
+    /// Turn the user values of the guess keys other than the selected one into guessed values
+    ///
+    /// The selected key is then the only guess key set by the user: the guess follows the value
+    /// the user changed last, even if the user changed another guess key before.
+    fn demote_the_other_guess_keys(&mut self) {
+        let selected_key = self.specs.get(self.selected).map(|spec| spec.key);
+
+        for key in self.guess_keys.iter().filter(|key| Some(**key) != selected_key) {
+            if let Some(entry) = self.store.get(key).filter(|entry| entry.origin == Origin::User) {
+                let value = entry.value.clone();
+                self.store.set(key, &value, Origin::Guessed);
+            }
+        }
     }
 
     /// Start editing the value of the selected row, with the cursor at its end
@@ -1410,29 +1426,82 @@ mod tests {
             .with_guess_keys(&["network"])
         }
 
-        fn save(model: &mut ReviewModel, input: &str) -> Option<ReviewOutcome> {
+        /// Replace the value of the selected row with the given one, as a user would: erase the
+        /// current value, type the new one, then save it
+        fn replace(model: &mut ReviewModel, value: &str) -> Option<ReviewOutcome> {
             model.update(Action::Edit);
-            for character in input.chars() {
+            let Mode::Editing { buffer, .. } = model.mode() else {
+                panic!("Expected the selected row to be edited");
+            };
+            for _ in 0..buffer.chars().count() {
+                model.update(Action::Backspace);
+            }
+            for character in value.chars() {
                 model.update(Action::Input(character));
             }
             model.update(Action::Save)
+        }
+
+        fn entry(value: &str, origin: Origin) -> Entry {
+            Entry {
+                value: value.to_string(),
+                origin,
+            }
         }
 
         #[test]
         fn saving_a_changed_guess_key_value_ends_the_review_as_edited_despite_errors() {
             let mut model = model_guessing_from_network();
 
-            let outcome = save(&mut model, "-2");
+            let outcome = replace(&mut model, "preprod");
 
             let Some(ReviewOutcome::Edited(store)) = outcome else {
                 panic!("Expected Some(Edited), got {outcome:?}");
             };
             assert_eq!(
-                Some(Entry {
-                    value: "preview-2".to_string(),
-                    origin: Origin::User,
-                }),
+                Some(entry("preprod", Origin::User)),
                 store.get("network").cloned()
+            );
+        }
+
+        #[test]
+        fn saving_a_changed_guess_key_value_demotes_the_user_values_of_the_other_guess_keys() {
+            let mut store = Store::default();
+            store.set("network", "preview", Origin::Discovered);
+            store.set("magic", "2", Origin::User);
+            store.set("other_guess", "value", Origin::Discovered);
+            store.set("other", "value", Origin::User);
+            let mut model = ReviewModel::new(
+                vec![
+                    spec("network", "Network"),
+                    spec("magic", "Magic"),
+                    spec("other_guess", "Other guess"),
+                    spec("other", "Other"),
+                ],
+                store,
+                vec![],
+            )
+            .with_guess_keys(&["network", "magic", "other_guess"]);
+
+            let outcome = replace(&mut model, "preprod");
+
+            let Some(ReviewOutcome::Edited(store)) = outcome else {
+                panic!("Expected Some(Edited), got {outcome:?}");
+            };
+            let entry_of = |key| store.get(key).cloned().unwrap();
+            assert_eq!(
+                (
+                    entry("preprod", Origin::User),
+                    entry("2", Origin::Guessed),
+                    entry("value", Origin::Discovered),
+                    entry("value", Origin::User),
+                ),
+                (
+                    entry_of("network"),
+                    entry_of("magic"),
+                    entry_of("other_guess"),
+                    entry_of("other"),
+                )
             );
         }
 
@@ -1440,7 +1509,7 @@ mod tests {
         fn saving_an_unchanged_guess_key_value_keeps_reviewing() {
             let mut model = model_guessing_from_network();
 
-            let outcome = save(&mut model, "");
+            let outcome = replace(&mut model, "preview");
 
             assert_eq!(None, outcome);
             assert_eq!(&Mode::Navigating, model.mode());
@@ -1451,7 +1520,7 @@ mod tests {
             let mut model = model_guessing_from_network();
             model.update(Action::Down);
 
-            let outcome = save(&mut model, "!");
+            let outcome = replace(&mut model, "new value");
 
             assert_eq!(None, outcome);
         }

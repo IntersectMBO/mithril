@@ -8,7 +8,9 @@ use crate::discovery::cardano::{CardanoDiscoverer, NodeDiscoverer};
 use crate::guessing::{MithrilNetworksSignerGuesser, SignerGuesser};
 use crate::runner::{EffectHandler, SetupResult};
 use crate::schema::{FieldError, check_store};
-use crate::setups::signer::{apply_guess, discovered_store, network_from_store, signer_schema};
+use crate::setups::signer::{
+    apply_guess, discovered_store, link_network, network_from_store, signer_schema,
+};
 use crate::store::Store;
 
 /// Result shown once the setup script is generated
@@ -55,6 +57,7 @@ impl EffectHandler for SignerEffectHandler {
     }
 
     async fn guess(&self, store: Store) -> Result<Store, String> {
+        let store = link_network(store);
         // Without a Cardano network, nothing can be guessed: the review asks for the values
         let Some(network) = network_from_store(&store) else {
             return Ok(store);
@@ -334,6 +337,25 @@ mod tests {
                 origin: Origin::Guessed,
             }),
             store.get(AGGREGATOR_ENDPOINT).cloned()
+        );
+    }
+
+    #[tokio::test]
+    async fn guess_links_the_network_name_to_the_magic_changed_by_the_user() {
+        let guesser = Arc::new(SpySignerGuesser::default());
+        let handler = handler_guessing_with(guesser.clone());
+        let mut store = handler.discover().await.unwrap();
+
+        store.set(NETWORK_MAGIC, "1", Origin::User);
+        let store = handler.guess(store).await.unwrap();
+
+        assert_eq!(vec![CardanoNetwork::Preprod], guesser.guessed_networks());
+        assert_eq!(
+            Some(Entry {
+                value: "preprod".to_string(),
+                origin: Origin::Guessed,
+            }),
+            store.get(NETWORK).cloned()
         );
     }
 
