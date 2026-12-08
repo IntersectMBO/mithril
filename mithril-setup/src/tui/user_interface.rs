@@ -1,6 +1,6 @@
 //! User interface of the setups in the terminal
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 
@@ -45,24 +45,32 @@ impl TuiUserInterface {
     }
 }
 
+/// Lock the given mutex, recovering it when poisoned
+///
+/// The locked values are only replaced or taken whole, so a panic of a previous holder can't leave
+/// them half-updated.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[async_trait]
 impl UserInterface for TuiUserInterface {
     async fn notify(&self, message: String) -> Result<(), String> {
         // Shown over the next review, so that the user reads it next to the values to fill
-        *self.pending_notice.lock().unwrap() = Some(message);
+        *lock(&self.pending_notice) = Some(message);
         Ok(())
     }
 
     async fn review(&self, store: Store, errors: Vec<FieldError>) -> Result<ReviewOutcome, String> {
-        let last_selected = *self.last_selected.lock().unwrap();
+        let last_selected = *lock(&self.last_selected);
         let mut model = ReviewModel::new(self.specs.clone(), store, errors)
             .with_guess_keys(&self.guess_keys)
             .with_selected(last_selected);
-        if let Some(message) = self.pending_notice.lock().unwrap().take() {
+        if let Some(message) = lock(&self.pending_notice).take() {
             model = model.with_notice(&message);
         }
 
-        let session = self.session.lock().unwrap().take();
+        let session = lock(&self.session).take();
 
         // On a failure the session is dropped, which restores the terminal
         let (session, outcome, selected) = tokio::task::spawn_blocking(move || {
@@ -77,8 +85,8 @@ impl UserInterface for TuiUserInterface {
         .await
         .map_err(|error| format!("Review task failed: {error}"))?
         .map_err(|error| format!("Review failed: {error}"))?;
-        *self.session.lock().unwrap() = Some(session);
-        *self.last_selected.lock().unwrap() = selected;
+        *lock(&self.session) = Some(session);
+        *lock(&self.last_selected) = selected;
 
         Ok(outcome)
     }
@@ -86,7 +94,7 @@ impl UserInterface for TuiUserInterface {
     async fn show_result(&self) -> Result<(), String> {
         // Leave the review terminal: the result screen does not capture the mouse, so that the
         // command can be selected
-        drop(self.session.lock().unwrap().take());
+        drop(lock(&self.session).take());
         let setup_result = self.setup_result.clone();
 
         tokio::task::spawn_blocking(move || terminal::show_result(setup_result))
