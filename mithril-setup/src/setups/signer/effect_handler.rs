@@ -9,7 +9,7 @@ use crate::guessing::{MithrilNetworksSignerGuesser, SignerGuesser};
 use crate::runner::{EffectHandler, SetupResult};
 use crate::schema::{FieldError, apply_defaults, check_store};
 use crate::setups::signer::{
-    apply_guess, discovered_store, link_network, network_from_store, signer_schema,
+    apply_guess, clear_guess, discovered_store, link_network, network_from_store, signer_schema,
 };
 use crate::store::Store;
 
@@ -60,8 +60,9 @@ impl EffectHandler for SignerEffectHandler {
         let store = link_network(store);
         let store = match network_from_store(&store) {
             Some(network) => apply_guess(store, &self.guesser.guess(network)),
-            // Without a Cardano network, nothing can be guessed: the review asks for the values
-            None => store,
+            // Without a Cardano network, nothing can be guessed: the review asks for the values,
+            // without those guessed for a previous network
+            None => clear_guess(store),
         };
 
         // Applied last so that the defaults only fill the values that no other source gives
@@ -376,6 +377,24 @@ mod tests {
                 origin: Origin::Guessed,
             }),
             store.get(AGGREGATOR_ENDPOINT).cloned()
+        );
+    }
+
+    #[tokio::test]
+    async fn guess_unsets_the_values_guessed_for_the_previous_network_when_no_network_is_known() {
+        let guesser = Arc::new(SpySignerGuesser::default());
+        let handler = handler_guessing_with(guesser.clone());
+        let discovered = handler.discover().await.unwrap();
+        let mut store = handler.guess(discovered).await.unwrap();
+
+        store.unset(NETWORK_MAGIC);
+        store.set(NETWORK, "private", Origin::User);
+        let store = handler.guess(store).await.unwrap();
+
+        assert_eq!(vec![CardanoNetwork::Preview], guesser.guessed_networks());
+        assert_eq!(
+            (None, None),
+            (store.get(AGGREGATOR_ENDPOINT), store.get(RUN_INTERVAL))
         );
     }
 

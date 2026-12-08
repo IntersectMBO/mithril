@@ -147,6 +147,30 @@ pub fn apply_guess(mut store: Store, guess: &SignerGuess) -> Store {
     store
 }
 
+/// Keys of the values written by [apply_guess]
+const GUESSED_KEYS: [&str; 6] = [
+    AGGREGATOR_ENDPOINT,
+    ERA_READER_ADAPTER_TYPE,
+    ERA_READER_ADAPTER_PARAMS,
+    PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
+    STORE_RETENTION_LIMIT,
+    RUN_INTERVAL,
+];
+
+/// Store without the values written by [apply_guess] as [Origin::Guessed] values
+///
+/// Used when no network can be read, so that no value guessed for the previous network is kept.
+/// The discovered and user values are kept.
+pub fn clear_guess(mut store: Store) -> Store {
+    for key in GUESSED_KEYS {
+        if store.get(key).is_some_and(|entry| entry.origin == Origin::Guessed) {
+            store.unset(key);
+        }
+    }
+
+    store
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -577,5 +601,26 @@ mod tests {
         }
 
         assert_eq!(schema_only, store);
+    }
+
+    #[test]
+    fn clear_guess_unsets_every_value_written_by_apply_guess() {
+        let store = apply_guess(Store::default(), &full_guess());
+
+        assert_eq!(Store::default(), clear_guess(store));
+    }
+
+    #[test]
+    fn clear_guess_keeps_the_discovered_and_user_values() {
+        let mut store = Store::default();
+        store.set(
+            AGGREGATOR_ENDPOINT,
+            "https://my-aggregator.example.com",
+            Origin::User,
+        );
+        store.set(RUN_INTERVAL, "30000", Origin::Discovered);
+        let expected = store.clone();
+
+        assert_eq!(expected, clear_guess(store));
     }
 }
