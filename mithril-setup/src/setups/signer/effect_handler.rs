@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use crate::discovery::cardano::{CardanoDiscoverer, NodeDiscoverer};
 use crate::guessing::{MithrilNetworksSignerGuesser, SignerGuesser};
 use crate::runner::{EffectHandler, SetupResult};
-use crate::schema::{FieldError, check_store};
+use crate::schema::{FieldError, apply_defaults, check_store};
 use crate::setups::signer::{
     apply_guess, discovered_store, link_network, network_from_store, signer_schema,
 };
@@ -58,13 +58,14 @@ impl EffectHandler for SignerEffectHandler {
 
     async fn guess(&self, store: Store) -> Result<Store, String> {
         let store = link_network(store);
-        // Without a Cardano network, nothing can be guessed: the review asks for the values
-        let Some(network) = network_from_store(&store) else {
-            return Ok(store);
+        let store = match network_from_store(&store) {
+            Some(network) => apply_guess(store, &self.guesser.guess(network)),
+            // Without a Cardano network, nothing can be guessed: the review asks for the values
+            None => store,
         };
-        let guess = self.guesser.guess(network);
 
-        Ok(apply_guess(store, &guess))
+        // Applied last so that the defaults only fill the values that no other source gives
+        Ok(apply_defaults(&signer_schema(), store))
     }
 
     async fn validate(&self, store: Store) -> Result<(), Vec<FieldError>> {
@@ -87,7 +88,8 @@ mod tests {
     use crate::discovery::cardano::{CardanoDiscovery, CardanoDiscoveryError};
     use crate::guessing::{CardanoNetwork, SignerGuess};
     use crate::setups::signer::{
-        AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DB_DIRECTORY, NETWORK, NETWORK_MAGIC,
+        AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
+        ENABLE_METRICS_SERVER, METRICS_SERVER_IP, NETWORK, NETWORK_MAGIC,
         OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
     };
     use crate::store::{Entry, Origin};
@@ -134,11 +136,8 @@ mod tests {
                     r#"{"type":"cardano-chain","address":"addr_pc","verification_key":"5b_pc"}"#
                         .to_string(),
                 ),
-                data_stores_directory: "/opt/mithril/stores".to_string(),
                 store_retention_limit: 5,
                 run_interval: 60000,
-                enable_metrics_server: true,
-                metrics_server_ip: "0.0.0.0".to_string(),
             }
         }
     }
@@ -282,7 +281,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn guess_leaves_the_store_unchanged_and_skips_the_guesser_without_network() {
+    async fn guess_only_sets_the_default_values_and_skips_the_guesser_without_network() {
         let guesser = Arc::new(SpySignerGuesser::default());
         let mut store = Store::default();
         store.set(NETWORK, "private", Origin::User);
@@ -292,8 +291,48 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(store, guessed);
+        assert_eq!(apply_defaults(&signer_schema(), store), guessed);
         assert_eq!(Vec::<CardanoNetwork>::new(), guesser.guessed_networks());
+    }
+
+    #[tokio::test]
+    async fn guess_sets_the_default_values_of_the_signer_schema() {
+        let store = discovered_and_guessed_store().await;
+
+        let default = |value: &str| {
+            Some(Entry {
+                value: value.to_string(),
+                origin: Origin::Default,
+            })
+        };
+        assert_eq!(
+            (
+                default("/opt/mithril/stores"),
+                default("true"),
+                default("0.0.0.0")
+            ),
+            (
+                store.get(DATA_STORES_DIRECTORY).cloned(),
+                store.get(ENABLE_METRICS_SERVER).cloned(),
+                store.get(METRICS_SERVER_IP).cloned(),
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn guess_keeps_the_user_values_over_the_default_ones() {
+        let mut store = Store::default();
+        store.set(ENABLE_METRICS_SERVER, "false", Origin::User);
+
+        let store = handler().guess(store).await.unwrap();
+
+        assert_eq!(
+            Some(Entry {
+                value: "false".to_string(),
+                origin: Origin::User,
+            }),
+            store.get(ENABLE_METRICS_SERVER).cloned()
+        );
     }
 
     #[tokio::test]

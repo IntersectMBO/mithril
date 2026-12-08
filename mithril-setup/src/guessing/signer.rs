@@ -23,20 +23,11 @@ pub struct SignerGuess {
     /// `type`, `address` and `verification_key`
     pub protocol_configuration_reader_adapter_config: Option<String>,
 
-    /// Directory of the signer stores
-    pub data_stores_directory: String,
-
     /// Maximum number of epochs to keep in internal stores
     pub store_retention_limit: u64,
 
     /// Interval in milliseconds between two runtime cycles of the signer
     pub run_interval: u64,
-
-    /// Whether the signer exposes its metrics server
-    pub enable_metrics_server: bool,
-
-    /// IP address the metrics server of the signer listens on
-    pub metrics_server_ip: String,
 }
 
 /// Guesses the configuration values of a Mithril signer
@@ -79,11 +70,8 @@ impl SignerGuesser for MithrilNetworksSignerGuesser {
             era_reader_adapter_params: era_reader.map(era_reader_adapter_params),
             protocol_configuration_reader_adapter_config: protocol_configuration_reader
                 .map(protocol_configuration_reader_adapter_config),
-            data_stores_directory: defaults.data_stores_directory.to_string(),
             store_retention_limit: defaults.store_retention_limit,
             run_interval: defaults.run_interval,
-            enable_metrics_server: defaults.enable_metrics_server,
-            metrics_server_ip: defaults.metrics_server_ip.to_string(),
         }
     }
 }
@@ -208,20 +196,8 @@ mod tests {
             let guess = guesser.guess(network);
 
             assert_eq!(
-                (
-                    defaults.data_stores_directory,
-                    defaults.store_retention_limit,
-                    defaults.run_interval,
-                    defaults.enable_metrics_server,
-                    defaults.metrics_server_ip,
-                ),
-                (
-                    guess.data_stores_directory.as_str(),
-                    guess.store_retention_limit,
-                    guess.run_interval,
-                    guess.enable_metrics_server,
-                    guess.metrics_server_ip.as_str(),
-                ),
+                (defaults.store_retention_limit, defaults.run_interval),
+                (guess.store_retention_limit, guess.run_interval),
                 "for {network:?}"
             );
         }

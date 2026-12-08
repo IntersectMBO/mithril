@@ -276,6 +276,7 @@ mod tests {
                 description: "Path of the node socket",
                 presence: Presence::Required,
                 rules: vec![],
+                default: None,
             },
             FieldSpec {
                 key: "network",
@@ -283,6 +284,7 @@ mod tests {
                 description: "Name of the network",
                 presence: Presence::Required,
                 rules: vec![],
+                default: None,
             },
         ];
         let mut store = Store::default();
@@ -409,6 +411,7 @@ mod tests {
             description: "Name of the network",
             presence: Presence::Optional,
             rules: vec![],
+            default: None,
         }];
         let errors = vec![
             FieldError::new("network", "first"),
@@ -429,6 +432,7 @@ mod tests {
             description: "Magic number of the network",
             presence: Presence::Optional,
             rules: vec![],
+            default: None,
         }];
         let model = ReviewModel::new(specs, Store::default(), vec![]);
 

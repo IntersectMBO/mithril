@@ -5,10 +5,10 @@ use std::path::Path;
 use crate::discovery::cardano::CardanoDiscovery;
 use crate::guessing::{CardanoNetwork, SignerGuess};
 use crate::setups::signer::{
-    AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
-    ENABLE_METRICS_SERVER, ERA_READER_ADAPTER_PARAMS, ERA_READER_ADAPTER_TYPE, KES_SECRET_KEY_PATH,
-    METRICS_SERVER_IP, NETWORK, NETWORK_MAGIC, OPERATIONAL_CERTIFICATE_PATH,
-    PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG, RUN_INTERVAL, STORE_RETENTION_LIMIT,
+    AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DB_DIRECTORY, ERA_READER_ADAPTER_PARAMS,
+    ERA_READER_ADAPTER_TYPE, KES_SECRET_KEY_PATH, NETWORK, NETWORK_MAGIC,
+    OPERATIONAL_CERTIFICATE_PATH, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG, RUN_INTERVAL,
+    STORE_RETENTION_LIMIT,
 };
 use crate::store::{Origin, Store};
 
@@ -106,8 +106,8 @@ pub fn link_network(mut store: Store) -> Store {
 
 /// Store with the guessed values written as [Origin::Guessed] values
 ///
-/// A guessed value is written only on a key that is unset or already guessed, so that the
-/// discovered and user values are kept. A value that can't be guessed unsets a previously guessed
+/// A guessed value is written only on a key that is unset, already guessed or set to its default,
+/// so that the discovered and user values are kept. A value that can't be guessed unsets a previously guessed
 /// value, so that a value guessed for another network is not kept.
 pub fn apply_guess(mut store: Store, guess: &SignerGuess) -> Store {
     let values = [
@@ -125,23 +125,16 @@ pub fn apply_guess(mut store: Store, guess: &SignerGuess) -> Store {
             guess.protocol_configuration_reader_adapter_config.clone(),
         ),
         (
-            DATA_STORES_DIRECTORY,
-            Some(guess.data_stores_directory.clone()),
-        ),
-        (
             STORE_RETENTION_LIMIT,
             Some(guess.store_retention_limit.to_string()),
         ),
         (RUN_INTERVAL, Some(guess.run_interval.to_string())),
-        (
-            ENABLE_METRICS_SERVER,
-            Some(guess.enable_metrics_server.to_string()),
-        ),
-        (METRICS_SERVER_IP, Some(guess.metrics_server_ip.clone())),
     ];
 
     for (key, value) in values {
-        let replaceable = store.get(key).is_none_or(|entry| entry.origin == Origin::Guessed);
+        let replaceable = store
+            .get(key)
+            .is_none_or(|entry| matches!(entry.origin, Origin::Guessed | Origin::Default));
         if !replaceable {
             continue;
         }
@@ -419,11 +412,8 @@ mod tests {
             protocol_configuration_reader_adapter_config: Some(
                 r#"{"type":"cardano-chain"}"#.to_string(),
             ),
-            data_stores_directory: "/opt/mithril/stores".to_string(),
             store_retention_limit: 5,
             run_interval: 60000,
-            enable_metrics_server: true,
-            metrics_server_ip: "0.0.0.0".to_string(),
         }
     }
 
@@ -449,11 +439,8 @@ mod tests {
                 PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
                 r#"{"type":"cardano-chain"}"#,
             ),
-            (DATA_STORES_DIRECTORY, "/opt/mithril/stores"),
             (STORE_RETENTION_LIMIT, "5"),
             (RUN_INTERVAL, "60000"),
-            (ENABLE_METRICS_SERVER, "true"),
-            (METRICS_SERVER_IP, "0.0.0.0"),
         ] {
             assert_eq!(guessed(value), store.get(key).cloned(), "for {key}");
         }
@@ -560,14 +547,21 @@ mod tests {
     #[test]
     fn keeps_discovered_values() {
         let mut store = Store::default();
-        store.set(DATA_STORES_DIRECTORY, "/data/mithril", Origin::Discovered);
+        store.set(STORE_RETENTION_LIMIT, "10", Origin::Discovered);
 
         let store = apply_guess(store, &full_guess());
 
-        assert_eq!(
-            discovered("/data/mithril"),
-            store.get(DATA_STORES_DIRECTORY).cloned()
-        );
+        assert_eq!(discovered("10"), store.get(STORE_RETENTION_LIMIT).cloned());
+        assert_eq!(guessed("60000"), store.get(RUN_INTERVAL).cloned());
+    }
+
+    #[test]
+    fn replaces_default_values() {
+        let mut store = Store::default();
+        store.set(RUN_INTERVAL, "30000", Origin::Default);
+
+        let store = apply_guess(store, &full_guess());
+
         assert_eq!(guessed("60000"), store.get(RUN_INTERVAL).cloned());
     }
 
