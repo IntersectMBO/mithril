@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 /// Where a configuration value comes from
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
+    /// Default value of the field, given by its spec
+    Default,
+
     /// Read from the environment
     Discovered,
 

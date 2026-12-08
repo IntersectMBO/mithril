@@ -497,6 +497,7 @@ mod tests {
             description: "description",
             presence: Presence::Required,
             rules: vec![],
+            default: None,
         }
     }
 
