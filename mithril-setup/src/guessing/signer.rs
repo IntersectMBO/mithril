@@ -273,6 +273,16 @@ mod tests {
     }
 
     #[test]
+    fn embedded_guesser_guesses_the_local_aggregator_on_the_devnet() {
+        let guess = MithrilNetworksSignerGuesser::embedded().guess(CardanoNetwork::Devnet);
+
+        assert_eq!(
+            Some("http://localhost:8080/aggregator".to_string()),
+            guess.aggregator_endpoint
+        );
+    }
+
+    #[test]
     fn embedded_guesser_guesses_an_aggregator_and_readers_for_each_public_network() {
         let guesser = MithrilNetworksSignerGuesser::embedded();
 
