@@ -23,6 +23,8 @@ services:
       - IPFS_IPNS_SIGNING_KEY_NAME=${AGGREGATOR_IPFS_IPNS_SIGNING_KEY_NAME}
       - IPFS_IPNS_SIGNING_KEY=${AGGREGATOR_IPFS_IPNS_SIGNING_KEY}
       - IPFS_RPC_AUTH_TOKEN=${AGGREGATOR_IPFS_RPC_AUTH_TOKEN}
+      # Logs the start and the end of each DHT provide and reprovide, to follow their progress
+      - GOLOG_LOG_LEVEL=error,dht/provider=info,provider=info
     volumes:
       - ../data/${NETWORK}/mithril-aggregator/ipfs:/data/ipfs
       - ./ipfs/container-init.d:/container-init.d:ro
