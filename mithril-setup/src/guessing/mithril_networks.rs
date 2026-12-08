@@ -3,6 +3,9 @@
 //! `networks.json` declares the reader adapters of each Mithril network, but does not hold their
 //! configuration (address and verification key). That configuration is given alongside it,
 //! keyed by the name of the Mithril network, so that parsing them does no I/O.
+//!
+//! The Mithril networks that `networks.json` does not declare, ie: the local devnet, are built in,
+//! see [MithrilNetworks::with_builtin_networks].
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -90,6 +93,34 @@ impl MithrilNetworks {
         // The build script embeds the configuration of every reader declared by `networks.json`
         Self::parse(embedded::NETWORKS_JSON, &readers_configuration)
             .expect("The embedded Mithril networks should be valid")
+            .with_builtin_networks()
+    }
+
+    /// Mithril networks with the built-in ones added after those of their Cardano network, so
+    /// that a Mithril network of `networks.json` is selected first
+    ///
+    /// The built-in Mithril networks are not declared by `networks.json`:
+    /// - `local-devnet`: the devnet run locally from the Mithril repository, with its aggregator
+    ///   listening on `localhost:8080`
+    pub fn with_builtin_networks(mut self) -> Self {
+        let builtin_networks = [(
+            CardanoNetwork::Devnet,
+            MithrilNetwork {
+                name: "local-devnet".to_string(),
+                aggregator_endpoint: Some("http://localhost:8080/aggregator".to_string()),
+                era_reader: None,
+                protocol_configuration_reader: None,
+            },
+        )];
+
+        for (cardano_network, mithril_network) in builtin_networks {
+            self.networks
+                .entry(cardano_network)
+                .or_default()
+                .push(mithril_network);
+        }
+
+        self
     }
 
     /// Parse the content of `networks.json`, with the readers configuration of its Mithril
@@ -485,6 +516,64 @@ mod tests {
         }
     }
 
+    mod with_builtin_networks {
+        use super::*;
+
+        #[test]
+        fn adds_the_local_devnet() {
+            let mithril_networks = mithril_networks().with_builtin_networks();
+
+            assert_eq!(
+                Some(&MithrilNetwork {
+                    name: "local-devnet".to_string(),
+                    aggregator_endpoint: Some("http://localhost:8080/aggregator".to_string()),
+                    era_reader: None,
+                    protocol_configuration_reader: None,
+                }),
+                mithril_networks.select(CardanoNetwork::Devnet, None)
+            );
+        }
+
+        #[test]
+        fn adds_the_builtin_networks_after_those_of_networks_json() {
+            let networks_json = r#"{
+                "devnet": {
+                    "mithril-networks": [
+                        { "custom-devnet": { "aggregators": [] } }
+                    ]
+                }
+            }"#;
+            let mithril_networks = MithrilNetworks::parse(networks_json, &HashMap::new())
+                .unwrap()
+                .with_builtin_networks();
+
+            assert_eq!(
+                vec!["custom-devnet", "local-devnet"],
+                names(mithril_networks.running_on(CardanoNetwork::Devnet))
+            );
+        }
+
+        #[test]
+        fn keeps_the_mithril_networks_of_the_other_cardano_networks() {
+            let mithril_networks = mithril_networks();
+
+            let with_builtin_networks = mithril_networks.clone().with_builtin_networks();
+
+            for cardano_network in [
+                CardanoNetwork::Mainnet,
+                CardanoNetwork::Preprod,
+                CardanoNetwork::Preview,
+                CardanoNetwork::Private(4),
+            ] {
+                assert_eq!(
+                    mithril_networks.running_on(cardano_network),
+                    with_builtin_networks.running_on(cardano_network),
+                    "for {cardano_network:?}"
+                );
+            }
+        }
+    }
+
     mod embedded {
         use std::path::PathBuf;
 
@@ -515,6 +604,18 @@ mod tests {
                     cardano_network.name()
                 );
             }
+        }
+
+        #[test]
+        fn embeds_the_builtin_mithril_networks() {
+            let mithril_networks = MithrilNetworks::embedded();
+
+            assert_eq!(
+                Some("local-devnet"),
+                mithril_networks
+                    .select(CardanoNetwork::Devnet, None)
+                    .map(|network| network.name.as_str())
+            );
         }
 
         #[test]
