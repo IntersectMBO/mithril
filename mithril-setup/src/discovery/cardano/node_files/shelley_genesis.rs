@@ -8,7 +8,7 @@ use crate::guessing::CardanoNetwork;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ShelleyGenesisConfiguration {
     /// Magic number of the network
-    pub network_magic: u32,
+    pub network_magic: u64,
 }
 
 impl ShelleyGenesisConfiguration {
