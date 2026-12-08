@@ -54,6 +54,13 @@ done
 echo "Startup script complete!"
 EOT
       ,
+      <<-EOT
+# Raise the maximum UDP buffer sizes for the QUIC connections of the IPFS node
+# See https://github.com/quic-go/quic-go/wiki/UDP-Buffer-Sizes
+printf 'net.core.rmem_max=7500000\nnet.core.wmem_max=7500000\n' | sudo tee /etc/sysctl.d/90-udp-buffer-sizes.conf > /dev/null
+sudo sysctl -p /etc/sysctl.d/90-udp-buffer-sizes.conf
+EOT
+      ,
       "find /home/curry/tools -name '*.sh' -type f | xargs chmod u+x"
     ]
   }
