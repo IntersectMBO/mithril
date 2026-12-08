@@ -120,7 +120,7 @@ The script also supports these optional variables:
 
 - `PUBLIC_IP_ADDRESS`: the **public** IPv4 or IPv6 address announced by the node, if the machine is behind a NAT
 - `KUBO_VERSION`: the Kubo version to install (`v0.43.1` by default)
-- `PROVIDE_WATCHDOG`: `true` to restart the node when its DHT provide workers stay stuck (`false` by default, recommended, see the [Provide watchdog](#provide-watchdog) section).
+- `PROVIDE_WATCHDOG`: `false` to not restart the node when its DHT provide workers stay stuck (`true` by default, see the [Provide watchdog](#provide-watchdog) section).
 
 Run `bash setup_ipfs_replica.sh --help` to display all the variables.
 
@@ -554,13 +554,13 @@ Then, create the timer and start the replication as described in the [Set up the
 
 ### Provide watchdog
 
-The provide watchdog is optional, and recommended. It works around an issue of Kubo, tracked in the Mithril issue [#3728](https://github.com/IntersectMBO/mithril/issues/3728), where a peer of the IPFS network that stops accepting the provider records sent by the node can block some DHT provide workers indefinitely. The provider records of the blocks handled by these workers are then no longer renewed: once they expire, after 48 hours, clients cannot find these blocks on your replica.
+The provide watchdog is installed by default by the setup script, and recommended for the expert setup. It works around an issue of Kubo, tracked in the Mithril issue [#3728](https://github.com/IntersectMBO/mithril/issues/3728), where a peer of the IPFS network that stops accepting the provider records sent by the node can block some DHT provide workers indefinitely. The provider records of the blocks handled by these workers are then no longer renewed: once they expire, after 48 hours, clients cannot find these blocks on your replica.
 
 Every 15 minutes, the watchdog reads the number of active periodic provide workers. When at least 2 of them have stayed busy for 6 hours, which does not happen on a healthy node where a region reprovide takes a few minutes (see the `Region reprovide duration` of the `ipfs provide stat --all` command), it shuts the node down so that the service or the container restarts it. It postpones the restart while archives are being pinned by the replication.
 
 :::info
 
-The setup script installs the watchdog when it is run with `PROVIDE_WATCHDOG=true`. The following steps install it on an existing replica.
+The setup script installs the watchdog, unless it is run with `PROVIDE_WATCHDOG=false`. The following steps install it with the expert setup, or on a replica set up before the watchdog was added.
 
 :::
 

@@ -12,7 +12,7 @@ DEPLOYMENT=${DEPLOYMENT:-binary}
 KUBO_VERSION=${KUBO_VERSION:-v0.43.1}
 PUBLIC_IP_ADDRESS=${PUBLIC_IP_ADDRESS:-}
 IPNS_NAME=${IPNS_NAME:-}
-PROVIDE_WATCHDOG=${PROVIDE_WATCHDOG:-false}
+PROVIDE_WATCHDOG=${PROVIDE_WATCHDOG:-true}
 CONTAINER_NAME=mithril-ipfs
 INSTALL_DIR=/opt/mithril-ipfs
 REPOSITORY_DIR=/var/lib/mithril-ipfs
@@ -48,7 +48,7 @@ Optional variables:
   DEPLOYMENT         'binary' (default) or 'docker'
   PUBLIC_IP_ADDRESS  Public IPv4 or IPv6 address announced by the node, if it is behind a NAT
   KUBO_VERSION       Kubo version to install (default: v0.43.1)
-  PROVIDE_WATCHDOG   'true' to restart the node when its DHT provide workers stay stuck (default: false)
+  PROVIDE_WATCHDOG   'false' to not restart the node when its DHT provide workers stay stuck (default: true)
 
 Options:
   -h, --help         Print this help
