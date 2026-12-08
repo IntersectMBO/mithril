@@ -616,8 +616,13 @@ uploading() {
     # A failed check keeps the count of the previous ones
     case "$active" in '' | *[!0-9]*) continue ;; esac
     if [ "$active" -ge 2 ]; then busy_checks=$((busy_checks + 1)); else busy_checks=0; fi
-    # 24 consecutive checks cover 6 hours
-    [ "$busy_checks" -ge 24 ] || continue
+    # 24 consecutive checks cover 6 hours, the busy workers are reported every hour until then
+    if [ "$busy_checks" -lt 24 ]; then
+      if [ "$busy_checks" -gt 0 ] && [ $((busy_checks % 4)) -eq 0 ]; then
+        echo "provide-watchdog: ${active} periodic provide workers busy for $((busy_checks / 4)) hour(s), restart after 6 hours"
+      fi
+      continue
+    fi
     # Check twice to avoid shutting down in the short gap between two RPC calls of the same upload,
     # a postponed restart is attempted again at the next check
     if uploading || { sleep 30; uploading; }; then
@@ -743,3 +748,19 @@ Then, open the [IPFS Check](https://check.ipfs.network) tool and run a check wit
 - **Multiaddr**: `/p2p/**YOUR_PEER_ID**` (replace `**YOUR_PEER_ID**` with the peer ID of your node).
 
 The check should report that your node is reachable, that it has the CID, and that it announces it to the IPFS network.
+
+#### Follow the announcements to the IPFS network
+
+Display the progress of the announcements (provides) of the blocks to the IPFS network:
+
+```bash
+ipfs_node provide stat --all
+```
+
+To also log the start and the end of the announcement of each region of the network, until the next restart of the node:
+
+```bash
+ipfs_node log level dht/provider info
+```
+
+To keep these logs after a restart, set the `GOLOG_LOG_LEVEL=error,dht/provider=info` environment variable of the node: with an `Environment=` line in the `mithril-ipfs` service for the binary deployment, or with an `-e` option of the `docker run` command for the Docker deployment.

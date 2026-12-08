@@ -173,8 +173,13 @@ uploading() {
     # A failed check keeps the count of the previous ones
     case "$active" in '' | *[!0-9]*) continue ;; esac
     if [ "$active" -ge 2 ]; then busy_checks=$((busy_checks + 1)); else busy_checks=0; fi
-    # 24 consecutive checks cover 6 hours
-    [ "$busy_checks" -ge 24 ] || continue
+    # 24 consecutive checks cover 6 hours, the busy workers are reported every hour until then
+    if [ "$busy_checks" -lt 24 ]; then
+      if [ "$busy_checks" -gt 0 ] && [ $((busy_checks % 4)) -eq 0 ]; then
+        echo "provide-watchdog: ${active} periodic provide workers busy for $((busy_checks / 4)) hour(s), restart after 6 hours"
+      fi
+      continue
+    fi
     # Check twice to avoid shutting down in the short gap between two RPC calls of the same upload,
     # a postponed restart is attempted again at the next check
     if uploading || { sleep 30; uploading; }; then
