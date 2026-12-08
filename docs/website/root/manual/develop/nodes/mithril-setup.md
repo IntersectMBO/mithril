@@ -226,6 +226,59 @@ If you wish to delve deeper and access several levels of logs from the Mithril s
 
 :::
 
+## Setting up the Mithril signer
+
+Run the signer setup with:
+
+<Tabs groupId="system" queryString>
+  <TabItem value="linux-mac" label="Linux / Mac">
+  ```bash
+  make run
+  ```
+  </TabItem>
+</Tabs>
+
+Or, with the binary already built:
+
+<Tabs groupId="system" queryString>
+  <TabItem value="linux-mac" label="Linux / Mac">
+  ```bash
+  ./mithril-setup signer --unstable
+  ```
+  </TabItem>
+</Tabs>
+
+The setup:
+
+1. Discovers the Cardano nodes running locally and reads the configuration of the block producer node.
+2. Fills in the Mithril values from the targeted Cardano network (aggregator endpoint, era reader, run interval, etc.).
+3. Opens a table with all the pre-filled values, for you to review:
+   - Select a value with the `↑`/`↓` arrow keys.
+   - Press `Enter` to edit it, then `Enter` again to save it, or `Esc` to cancel. Saving an empty value unsets it.
+   - Move to the `Continue` button (or press `Ctrl+S`) to generate the setup.
+   - Press `Esc` to move to the `Abort` button, or `Ctrl+C` to abort at any time.
+4. 🚧 **Work in progress** 🚧 Displays the command to run the Mithril signer.
+
+:::info
+
+Rows flagged as `Missing` must be filled in before the setup can be generated.
+
+Some values must follow a format, such as a number, a URL or a JSON object. A value that does not is flagged as `Invalid`, and the reason is shown in the footer of the table.
+
+:::
+
+:::warning
+
+The discovery of the Cardano node fails if:
+
+- no Cardano node is running
+- no block producer, or several block producers, are running: run only one of them
+- the block producer uses a configuration not handled by Mithril yet, such as a KES agent, a bulk credentials file or a non-producing node
+
+The reason is then shown in a popup, and the table opens with the values that could not be discovered left for you to fill in.
+
+:::
+
 ## Download the pre-built binary
 
 <Tabs groupId="system" queryString>
