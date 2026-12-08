@@ -17,17 +17,17 @@ pub enum CardanoNetwork {
     Devnet,
 
     /// Any other test network, identified by its magic number
-    Private(u32),
+    Private(u64),
 }
 
 impl CardanoNetwork {
-    const MAINNET_MAGIC: u32 = 764824073;
-    const PREPROD_MAGIC: u32 = 1;
-    const PREVIEW_MAGIC: u32 = 2;
-    const DEVNET_MAGIC: u32 = 42;
+    const MAINNET_MAGIC: u64 = 764824073;
+    const PREPROD_MAGIC: u64 = 1;
+    const PREVIEW_MAGIC: u64 = 2;
+    const DEVNET_MAGIC: u64 = 42;
 
     /// Network identified by the given magic number
-    pub fn from_magic(magic: u32) -> Self {
+    pub fn from_magic(magic: u64) -> Self {
         match magic {
             Self::MAINNET_MAGIC => Self::Mainnet,
             Self::PREPROD_MAGIC => Self::Preprod,
@@ -51,7 +51,7 @@ impl CardanoNetwork {
     }
 
     /// Magic number of the network
-    pub fn magic(&self) -> u32 {
+    pub fn magic(&self) -> u64 {
         match self {
             Self::Mainnet => Self::MAINNET_MAGIC,
             Self::Preprod => Self::PREPROD_MAGIC,
