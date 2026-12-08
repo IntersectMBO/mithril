@@ -155,7 +155,7 @@ EOT
       "export CARDANO_IMAGE_REGISTRY=${var.cardano_image_registry}",
       <<-EOT
 # The aggregator requires a semantic version of the Cardano node: when the image tag is not one
-# (e.g. 'rc-2026w46' for a Leios node), it is the node binary version with the tag as pre-release
+# (e.g. 'rc-2026w49' for a Leios node), it is the node binary version with the tag as pre-release
 SEMANTIC_VERSION_REGEX='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
 if echo "$CARDANO_IMAGE_ID" | grep -Eq "$SEMANTIC_VERSION_REGEX"; then
   export CARDANO_NODE_VERSION=$CARDANO_IMAGE_ID
