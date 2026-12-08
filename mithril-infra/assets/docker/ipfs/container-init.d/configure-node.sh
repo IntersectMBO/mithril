@@ -42,6 +42,10 @@ ipfs config --json Internal.Bitswap.EngineTaskWorkerCount 32
 ipfs config --json Internal.Bitswap.EngineBlockstoreWorkerCount 256
 ipfs config --json Internal.Bitswap.MaxOutstandingBytesPerPeer 8388608
 
+# A stuck DHT provide worker blocks the daemon shutdown up to the default 12 hours: force the
+# exit after 2 minutes so that the node is restarted, a healthy shutdown takes a few seconds
+ipfs config Internal.ShutdownTimeout 2m
+
 ipfs config --json Experimental.FilestoreEnabled true
 ipfs config Plugins.Plugins.telemetry.Config.Mode off
 

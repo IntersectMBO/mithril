@@ -30,6 +30,9 @@ NODE_SETTINGS=(
     "Provide.DHT.DedicatedPeriodicWorkers 4"
     "Provide.DHT.MaxProvideConnsPerWorker 30"
 )
+# A stuck DHT provide worker blocks the daemon shutdown up to the default 12 hours: force the
+# exit after 2 minutes so that the node is restarted, a healthy shutdown takes a few seconds
+SHUTDOWN_TIMEOUT=2m
 
 print_help() {
     cat << EOF
@@ -267,6 +270,7 @@ setup_binary() {
         read -r key value <<< "$setting"
         "${ipfs_node[@]}" config --json "$key" "$value"
     done
+    "${ipfs_node[@]}" config Internal.ShutdownTimeout "$SHUTDOWN_TIMEOUT"
 
     # The watchdog is started along the daemon, and stopped with it as it stays in the service cgroup
     local provide_watchdog_lines=""
@@ -330,6 +334,7 @@ setup_docker() {
         echo "set -e"
         echo "ipfs config Addresses.API /ip4/127.0.0.1/tcp/5001"
         echo "ipfs config Addresses.Gateway /ip4/127.0.0.1/tcp/8080"
+        echo "ipfs config Internal.ShutdownTimeout $SHUTDOWN_TIMEOUT"
         if [ -n "$PUBLIC_IP_ADDRESS" ]; then
             echo "ipfs config --json Addresses.AppendAnnounce '$(announced_addresses)'"
         fi
@@ -384,9 +389,7 @@ start_replication
 echo ">> Congrats, your IPFS replica is set up! The initial synchronization runs in the background."
 echo ">> Follow it with: journalctl -u mithril-ipfs-replication -f"
 if [ "$PROVIDE_WATCHDOG" = "true" ]; then
-    if [ "$DEPLOYMENT" = "binary" ]; then
-        echo ">> The provide watchdog logs its restarts with a 'provide-watchdog:' prefix in: journalctl -u mithril-ipfs"
-    else
-        echo ">> The provide watchdog logs its restarts with a 'provide-watchdog:' prefix in: docker logs $CONTAINER_NAME"
-    fi
+    node_logs="journalctl -u mithril-ipfs"
+    [ "$DEPLOYMENT" = "docker" ] && node_logs="docker logs $CONTAINER_NAME"
+    echo ">> The provide watchdog logs its restarts with a 'provide-watchdog:' prefix in: $node_logs"
 fi

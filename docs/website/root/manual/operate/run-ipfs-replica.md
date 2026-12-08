@@ -263,6 +263,8 @@ Initialize the repository with the `server` profile, which prevents the node fro
 - The Bitswap server limits, which otherwise keep at most 1 MB in flight per peer and slow down the download of the archives by the clients
 - The connection manager limits and the provide workers, which otherwise cannot announce all the blocks of the archives to the IPFS network before their provider records expire.
 
+It also bounds the shutdown of the node to 2 minutes, instead of the default 12 hours, so that a node stuck by the issue described in the [Provide watchdog](#provide-watchdog) section is restarted quickly.
+
 ```bash
 ipfs_node init --profile server
 ipfs_node config --json Internal.Bitswap.TaskWorkerCount 32
@@ -274,6 +276,7 @@ ipfs_node config --json Swarm.ConnMgr.HighWater 800
 ipfs_node config --json Provide.DHT.MaxWorkers 24
 ipfs_node config --json Provide.DHT.DedicatedPeriodicWorkers 4
 ipfs_node config --json Provide.DHT.MaxProvideConnsPerWorker 30
+ipfs_node config Internal.ShutdownTimeout 2m
 ```
 
 If the machine is behind a NAT, announce its public address (use `/ip6/` instead of `/ip4/` for an IPv6 address):
@@ -462,6 +465,8 @@ Create a `/opt/mithril-ipfs/container-init.d/configure-node.sh` script run by th
 - The Bitswap server limits, which otherwise keep at most 1 MB in flight per peer and slow down the download of the archives by the clients
 - The connection manager limits and the provide workers, which otherwise cannot announce all the blocks of the archives to the IPFS network before their provider records expire.
 
+It also bounds the shutdown of the node to 2 minutes, instead of the default 12 hours, so that a node stuck by the issue described in the [Provide watchdog](#provide-watchdog) section is restarted quickly.
+
 ```bash
 sudo mkdir -p /opt/mithril-ipfs/container-init.d
 sudo bash -c 'cat > /opt/mithril-ipfs/container-init.d/configure-node.sh << EOF
@@ -479,6 +484,7 @@ ipfs config --json Swarm.ConnMgr.HighWater 800
 ipfs config --json Provide.DHT.MaxWorkers 24
 ipfs config --json Provide.DHT.DedicatedPeriodicWorkers 4
 ipfs config --json Provide.DHT.MaxProvideConnsPerWorker 30
+ipfs config Internal.ShutdownTimeout 2m
 EOF'
 ```
 
@@ -557,6 +563,22 @@ Every 15 minutes, the watchdog reads the number of active periodic provide worke
 The setup script installs the watchdog when it is run with `PROVIDE_WATCHDOG=true`. The following steps install it on an existing replica.
 
 :::
+
+On a replica set up before the shutdown timeout was added, set it first:
+
+- Binary deployment, with the `ipfs_node` function of the [Create the service user](#create-the-service-user) section:
+
+  ```bash
+  ipfs_node config Internal.ShutdownTimeout 2m
+  ```
+
+- Docker deployment:
+
+  ```bash
+  echo "ipfs config Internal.ShutdownTimeout 2m" | sudo tee -a /opt/mithril-ipfs/container-init.d/configure-node.sh > /dev/null
+  ```
+
+The setting is applied at the next start of the node, by the restarts of the following steps.
 
 Create a `provide-watchdog.sh` script, with the path of your deployment:
 
@@ -649,7 +671,7 @@ docker logs mithril-ipfs 2>&1 | grep provide-watchdog
 
 #### Remove the watchdog
 
-Once a Kubo release fixes the issue, remove the script, the `Environment=PATH` and `ExecStartPost` lines of the service with the binary deployment, then restart the service or the container as above.
+Once a Kubo release fixes the issue, remove the script, the `Environment=PATH` and `ExecStartPost` lines of the service with the binary deployment, then restart the service or the container as above. The shutdown timeout can be kept.
 
 ### Manual verification
 
