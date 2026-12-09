@@ -39,6 +39,8 @@ As a minor extension, we have adopted a slightly different versioning convention
   - The `MithrilCertificateVerifier::new` function takes the certificate chain cache and its verification mode as parameters, which only users building the certificate verifier without the `ClientBuilder` must provide (`None` and `CertificateVerifierCacheMode::default()` to keep the previous behavior).
   - The `MithrilEvent` and `MithrilEventCardanoDatabase` feedback events are now `#[non_exhaustive]`, matches on them must handle unknown events with a wildcard arm.
 
+- **REMOVED** the deprecated `era generate-keypair` command of the Mithril aggregator, superseded by the `tools generate-keypair ed25519` command.
+
 - **UNSTABLE**:
   - IPFS:
     - The Mithril aggregator advertises the IPNS record of the immutable files directory in the `/` route when the `ipns_key_name` field of the `ipfs_rpc_server_config` configuration parameter is set.
