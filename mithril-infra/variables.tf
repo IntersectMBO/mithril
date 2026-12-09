@@ -482,7 +482,7 @@ variable "mithril_ipfs_rpc_auth_token" {
 variable "ipfs_image_id" {
   type        = string
   description = "The IPFS image tag of service to deploy"
-  default     = "v0.43.1"
+  default     = "v0.43.2"
 }
 
 variable "ipfs_image_registry" {
