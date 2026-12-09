@@ -7,6 +7,12 @@ tags: [protocol, configuration, decentralization, spo, distribution, 2642]
 
 ### Protocol configuration is now read from the Cardano chain
 
+:::info[Update 2026/12/09]
+
+The **grace period** of the `PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG` configuration parameter has been extended: the legacy fallback is still available in the [`2650.0`](https://github.com/IntersectMBO/mithril/releases/tag/2650.0) distribution, and will be removed with the distribution that follows it.
+
+:::
+
 With the [`2642.0`](https://github.com/IntersectMBO/mithril/releases/tag/2642.0) distribution, the Mithril signers and aggregators read the **protocol configuration** of their network from the **Cardano chain**, instead of receiving it from the leader aggregator over HTTP.
 
 #### What is the protocol configuration?
