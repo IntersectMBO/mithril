@@ -41,12 +41,12 @@ pub const KUBO_GITHUB_OWNER: &str = "ipfs";
 pub const KUBO_GITHUB_REPOSITORY: &str = "kubo";
 
 /// Pinned version of Kubo downloaded by the client
-pub const KUBO_VERSION: &str = "v0.43.1";
+pub const KUBO_VERSION: &str = "v0.43.2";
 
 /// Kubo release archive for a platform, at the pinned [KUBO_VERSION]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KuboDistribution {
-    /// Name of the release asset, e.g. `kubo_v0.43.1_linux-amd64.tar.gz`
+    /// Name of the release asset, e.g. `kubo_v0.43.2_linux-amd64.tar.gz`
     pub asset_name: String,
     /// Expected SHA-256 of the release asset, hex encoded
     pub sha256: String,
@@ -64,22 +64,22 @@ impl KuboDistribution {
             ("linux", "x86_64") => (
                 "linux-amd64",
                 "tar.gz",
-                "3f2bf974ab2a3ec6d997fac7d8cb46f59983a7cddd0b55ef998e6ce379155fb2",
+                "94b3199660350530438be8bebf51e1e995d0bfae57184294c2f35b9a128378ca",
             ),
             ("linux", "aarch64") => (
                 "linux-arm64",
                 "tar.gz",
-                "e09237abadd9578d7a73dd2e2b718848b78437cb56e48cc9742b23ce9ebac829",
+                "5a9115f2d2ce64c60c3a9d0743c3e47d723bcd9b0fff76af730eab0b49c0be62",
             ),
             ("macos", "aarch64") => (
                 "darwin-arm64",
                 "tar.gz",
-                "63ab05f578190a39aaba1e80b697644a9b717f5dc6a5485ec7a2bded68f9374f",
+                "62a0d2cdfdc831bb9e21b89d8d6c7cd1f3187ab42efc8a359482e7d9be75679a",
             ),
             ("windows", "x86_64") => (
                 "windows-amd64",
                 "zip",
-                "c25871516dec4d97ce1d160a26c1e3fdad294cb0eea065c0c0343bcfca86c524",
+                "cca66dedb6bd80d5d6c7ca6b08e574f3a9c74a0f7057f8ddf18f2bb7b073f59f",
             ),
             _ => {
                 return Err(anyhow!(
@@ -110,8 +110,8 @@ mod tests {
 
         assert_eq!(
             KuboDistribution {
-                asset_name: "kubo_v0.43.1_linux-amd64.tar.gz".to_string(),
-                sha256: "3f2bf974ab2a3ec6d997fac7d8cb46f59983a7cddd0b55ef998e6ce379155fb2"
+                asset_name: "kubo_v0.43.2_linux-amd64.tar.gz".to_string(),
+                sha256: "94b3199660350530438be8bebf51e1e995d0bfae57184294c2f35b9a128378ca"
                     .to_string(),
                 binary_path_in_archive: "kubo/ipfs",
             },
@@ -125,8 +125,8 @@ mod tests {
 
         assert_eq!(
             KuboDistribution {
-                asset_name: "kubo_v0.43.1_linux-arm64.tar.gz".to_string(),
-                sha256: "e09237abadd9578d7a73dd2e2b718848b78437cb56e48cc9742b23ce9ebac829"
+                asset_name: "kubo_v0.43.2_linux-arm64.tar.gz".to_string(),
+                sha256: "5a9115f2d2ce64c60c3a9d0743c3e47d723bcd9b0fff76af730eab0b49c0be62"
                     .to_string(),
                 binary_path_in_archive: "kubo/ipfs",
             },
@@ -140,8 +140,8 @@ mod tests {
 
         assert_eq!(
             KuboDistribution {
-                asset_name: "kubo_v0.43.1_darwin-arm64.tar.gz".to_string(),
-                sha256: "63ab05f578190a39aaba1e80b697644a9b717f5dc6a5485ec7a2bded68f9374f"
+                asset_name: "kubo_v0.43.2_darwin-arm64.tar.gz".to_string(),
+                sha256: "62a0d2cdfdc831bb9e21b89d8d6c7cd1f3187ab42efc8a359482e7d9be75679a"
                     .to_string(),
                 binary_path_in_archive: "kubo/ipfs",
             },
@@ -155,8 +155,8 @@ mod tests {
 
         assert_eq!(
             KuboDistribution {
-                asset_name: "kubo_v0.43.1_windows-amd64.zip".to_string(),
-                sha256: "c25871516dec4d97ce1d160a26c1e3fdad294cb0eea065c0c0343bcfca86c524"
+                asset_name: "kubo_v0.43.2_windows-amd64.zip".to_string(),
+                sha256: "cca66dedb6bd80d5d6c7ca6b08e574f3a9c74a0f7057f8ddf18f2bb7b073f59f"
                     .to_string(),
                 binary_path_in_archive: "kubo/ipfs.exe",
             },
