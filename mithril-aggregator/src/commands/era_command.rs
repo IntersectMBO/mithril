@@ -34,7 +34,6 @@ impl EraCommand {
             EraSubCommand,
             List = { ListEraSubCommand },
             GenerateTxDatum = { GenerateTxDatumEraSubCommand },
-            GenerateKeypair = { GenerateKeypairEraSubCommand },
         )
     }
 }
@@ -47,9 +46,6 @@ pub enum EraSubCommand {
 
     /// Era tx datum generate command.
     GenerateTxDatum(GenerateTxDatumEraSubCommand),
-
-    /// Deprecated, use `tools generate-keypair ed25519` instead
-    GenerateKeypair(GenerateKeypairEraSubCommand),
 }
 
 impl EraSubCommand {
@@ -57,7 +53,6 @@ impl EraSubCommand {
         match self {
             Self::List(cmd) => cmd.execute(root_logger).await,
             Self::GenerateTxDatum(cmd) => cmd.execute(root_logger).await,
-            Self::GenerateKeypair(cmd) => cmd.execute(root_logger).await,
         }
     }
 }
@@ -155,33 +150,6 @@ impl GenerateTxDatumEraSubCommand {
 
         let mut target_file = File::create(&self.target_path)?;
         target_file.write_all(tx_datum.as_bytes())?;
-
-        Ok(())
-    }
-
-    pub fn extract_config(_parent: String) -> HashMap<String, StructDoc> {
-        HashMap::new()
-    }
-}
-
-/// [Deprecated] Era keypair generation command.
-#[derive(Parser, Debug, Clone)]
-pub struct GenerateKeypairEraSubCommand {
-    /// Target path for the generated keypair
-    #[clap(long)]
-    target_path: PathBuf,
-}
-
-impl GenerateKeypairEraSubCommand {
-    pub async fn execute(&self, root_logger: Logger) -> StdResult<()> {
-        println!(
-            "Era keypair generation is deprecated and will be removed in future versions. Please use the `tools generate-keypair ed25519` command instead."
-        );
-        debug!(root_logger, "GENERATE KEYPAIR ERA command");
-        println!("Era generate keypair to {}", self.target_path.display());
-
-        EraTools::create_and_save_era_keypair(&self.target_path)
-            .with_context(|| "era-tools: keypair generation error")?;
 
         Ok(())
     }
