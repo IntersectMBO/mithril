@@ -9,57 +9,6 @@ As a minor extension, we have adopted a slightly different versioning convention
 
 ## Mithril Distribution [XXXX] - UNRELEASED
 
-- Fix Cardano chain rollbacks missed by the Cardano blocks and transactions importer in the signer and aggregator.
-
-- The Mithril aggregator advertises the supported locations of the immutable files in the new `cardano_database_distribution_settings` field of its `/` route.
-
-- New `tools clear-immutables-archives-cache` command in the Mithril aggregator to clear the cache of the immutable files archives, needed to rebuild byte-identical archives when the compression changes (e.g. a `zstd` library upgrade).
-
-- The Mithril aggregator creates the missing immutable files archives at startup, instead of during the next Cardano database snapshot creation. Note: this is only done if the `CardanoDatabase` signed entity is enabled in its configuration, and the Cardano database is not certified while the archives are being created.
-
-- New metrics in the Mithril aggregator:
-  - `mithril_aggregator_cardano_db_immutables_upload_total_failed_since_startup`: number of failed upload attempts of the immutable files archives, by location type.
-  - `mithril_aggregator_artifact_total_failed_since_startup`: number of artifact creation tasks that returned an error, by signed entity type.
-
-- New `dev-dijkstranet` Mithril network in the infrastructure, on the Cardano Dijkstranet test network with Cardano node `11.2`:
-  - The block producers of the signers run in Praos mode and trust their relay, so that they sync from an empty database.
-  - The test stake pools are registered with a BLS key in the Dijkstra era.
-
-- New `dev-musashinet` Mithril network in the infrastructure, on the Cardano Musashinet Leios test network with Cardano node `rc-2026w49`:
-  - The block producers of the signers run with their BLS key.
-
-- Support for stable certificate chain cache in the client library, CLI and WASM, which no longer requires the `unstable` feature of the library, the `--unstable` flag of the CLI or the `unstable` option of the WASM client.
-
-- **DEPRECATED** in Mithril client CLI:
-  - The `--github-token` option of the `tools utxo-hd snapshot-converter` command, as the token appears in the process list (set the token in the `GITHUB_TOKEN` environment variable instead).
-
-- Support for the DMQ node `0.8.0.0` stable version.
-
-- **BREAKING** changes in Mithril client library:
-  - The `MithrilCertificateVerifier::new` function takes the certificate chain cache and its verification mode as parameters, which only users building the certificate verifier without the `ClientBuilder` must provide (`None` and `CertificateVerifierCacheMode::default()` to keep the previous behavior).
-  - The `MithrilEvent` and `MithrilEventCardanoDatabase` feedback events are now `#[non_exhaustive]`, matches on them must handle unknown events with a wildcard arm.
-
-- **REMOVED** the deprecated `era generate-keypair` command of the Mithril aggregator, superseded by the `tools generate-keypair ed25519` command.
-
-- **UNSTABLE**:
-  - IPFS:
-    - The Mithril aggregator advertises the IPNS record of the immutable files directory in the `/` route when the `ipns_key_name` field of the `ipfs_rpc_server_config` configuration parameter is set.
-    - The infrastructure publishes the IPNS name of the immutable files directory as a DNSLink record (`immutables.<network>.api.mithril.network`) in the DNS zone of the Mithril network.
-    - New `ipfs_share` configuration parameter of the Mithril aggregator to set the share of the immutable files to download through IPFS, advertised in the `/` route.
-    - New `credentials` field of the `ipfs_rpc_server_config` configuration parameter of the Mithril aggregator to authenticate to a Kubo RPC API protected by `API.Authorizations`, with a Basic or a Bearer authorization.
-    - The Mithril client library and CLI can authenticate to a Kubo RPC API protected by `API.Authorizations` with a Bearer token, set with the new `ClientBuilder::with_ipfs_rpc_auth_token` function of the library or the new `--ipfs-rpc-auth-token` option (`IPFS_RPC_AUTH_TOKEN` environment variable) of the `cardano-db download` command of the CLI. Credentials in the IPFS RPC URL still work and take precedence over the token.
-    - The Mithril client library and CLI no longer download all the immutable files through IPFS first when an IPFS RPC URL is configured: IPFS is now tried first only for the share advertised by the aggregator, the other files try IPFS last.
-    - New `--ipfs-managed-node` option of the `cardano-db download` command of the Mithril client CLI to download through a Kubo node run by the client for the duration of the download, with the Kubo release downloaded from GitHub and cached on first use.
-    - The Mithril client library and CLI retry with increasing timeouts when the Kubo node is slow to find a file, and report when IPFS is disabled for the remaining files with the new `DownloadSourceDisabled` feedback event of the library and a warning in the CLI.
-    - When the Mithril aggregator re-creates immutable files archives (e.g. after clearing their cache), it uploads them to IPFS again and unpins the previous ones so they can be garbage collected.
-    - The Mithril aggregator retries the creation and the listing of the immutable files directory in IPFS, and allows up to 3 minutes for each listing attempt, as it is slow on a Kubo node with a cold cache.
-    - The default Kubo version of the infrastructure is upgraded to `v0.43.2`.
-    - The `pre-release-preview` network uploads its immutable files to IPFS and publishes their directory with the `/ipns/immutables.pre-release-preview.api.mithril.network` DNSLink name.
-  - The SNARK proof systems are enabled by default in the Mithril nodes, client and libraries. Only `mithril-stm` and `mithril-common` can still leave them out with `--no-default-features`.
-  - Mithril setup:
-    - The `signer` command of the Mithril setup runs a minimal setup orchestrator, which discovers, reviews in an interactive terminal table, validates and saves the signer configuration values.
-    - The review table of the `signer` command shows the status of each value, the description and errors of the selected one, and `Abort` and `Continue` buttons, with a popup listing the values in error, mouse wheel and paste support, then a result screen with the command to run.
-
 | Crate               | Version |
 | ------------------- | ------- |
 | mithril-aggregator  | `-`     |
@@ -69,6 +18,71 @@ As a minor extension, we have adopted a slightly different versioning convention
 | mithril-common      | `-`     |
 | mithril-signer      | `-`     |
 | mithril-stm         | `-`     |
+
+## Mithril Distribution [2650.0] - UNRELEASED
+
+- **BREAKING** changes in Mithril client library:
+  - The `MithrilCertificateVerifier::new` function takes the certificate chain cache and its verification mode as parameters, which only users building the certificate verifier without the `ClientBuilder` must provide (`None` and `CertificateVerifierCacheMode::default()` to keep the previous behavior).
+  - The `MithrilEvent` and `MithrilEventCardanoDatabase` feedback events are now `#[non_exhaustive]`, matches on them must handle unknown events with a wildcard arm.
+
+- **REMOVED** the deprecated `era generate-keypair` command of the Mithril aggregator, superseded by the `tools generate-keypair ed25519` command.
+
+- **DEPRECATED** in Mithril client CLI:
+  - The `--github-token` option of the `tools utxo-hd snapshot-converter` command, as the token appears in the process list (set the token in the `GITHUB_TOKEN` environment variable instead).
+
+- Support for stable certificate chain cache in the client library, CLI and WASM, which no longer requires the `unstable` feature of the library, the `--unstable` flag of the CLI or the `unstable` option of the WASM client.
+
+- Support for the DMQ node `0.8.0.0` stable version.
+
+- Enhanced management of the immutable files archives of the Cardano database in the Mithril aggregator:
+  - The Mithril aggregator advertises the supported locations of the immutable files in the new `cardano_database_distribution_settings` field of its `/` route.
+  - New `tools clear-immutables-archives-cache` command in the Mithril aggregator to clear the cache of the immutable files archives, needed to rebuild byte-identical archives when the compression changes (e.g. a `zstd` library upgrade).
+  - The Mithril aggregator creates the missing immutable files archives at startup, instead of during the next Cardano database snapshot creation. Note: this is only done if the `CardanoDatabase` signed entity is enabled in its configuration, and the Cardano database is not certified while the archives are being created.
+
+- New metrics in the Mithril aggregator:
+  - `mithril_aggregator_cardano_db_immutables_upload_total_failed_since_startup`: number of failed upload attempts of the immutable files archives, by location type.
+  - `mithril_aggregator_artifact_total_failed_since_startup`: number of artifact creation tasks that returned an error, by signed entity type.
+
+- Fix Cardano chain rollbacks missed by the Cardano blocks and transactions importer in the signer and aggregator.
+
+- New `dev-dijkstranet` Mithril network in the infrastructure, on the Cardano Dijkstranet test network with Cardano node `11.2`:
+  - The block producers of the signers run in Praos mode and trust their relay, so that they sync from an empty database.
+  - The test stake pools are registered with a BLS key in the Dijkstra era.
+
+- New `dev-musashinet` Mithril network in the infrastructure, on the Cardano Musashinet Leios test network with Cardano node `rc-2026w49`:
+  - The block producers of the signers run with their BLS key.
+
+- **UNSTABLE**:
+  - IPFS as a storage location of the immutable files:
+    - Mithril aggregator:
+      - The Mithril aggregator advertises the IPNS record of the immutable files directory in the `/` route when the `ipns_key_name` field of the `ipfs_rpc_server_config` configuration parameter is set.
+      - New `ipfs_share` configuration parameter of the Mithril aggregator to set the share of the immutable files to download through IPFS, advertised in the `/` route.
+      - New `credentials` field of the `ipfs_rpc_server_config` configuration parameter of the Mithril aggregator to authenticate to a Kubo RPC API protected by `API.Authorizations`, with a Basic or a Bearer authorization.
+      - When the Mithril aggregator re-creates immutable files archives (e.g. after clearing their cache), it uploads them to IPFS again and unpins the previous ones so they can be garbage collected.
+      - The Mithril aggregator retries the creation and the listing of the immutable files directory in IPFS, and allows up to 3 minutes for each listing attempt, as it is slow on a Kubo node with a cold cache.
+    - Mithril client library and CLI:
+      - The Mithril client library and CLI can authenticate to a Kubo RPC API protected by `API.Authorizations` with a Bearer token, set with the new `ClientBuilder::with_ipfs_rpc_auth_token` function of the library or the new `--ipfs-rpc-auth-token` option (`IPFS_RPC_AUTH_TOKEN` environment variable) of the `cardano-db download` command of the CLI. Credentials in the IPFS RPC URL still work and take precedence over the token.
+      - The Mithril client library and CLI no longer download all the immutable files through IPFS first when an IPFS RPC URL is configured: IPFS is now tried first only for the share advertised by the aggregator, the other files try IPFS last.
+      - New `--ipfs-managed-node` option of the `cardano-db download` command of the Mithril client CLI to download through a Kubo node run by the client for the duration of the download, with the Kubo release downloaded from GitHub and cached on first use.
+      - The Mithril client library and CLI retry with increasing timeouts when the Kubo node is slow to find a file, and report when IPFS is disabled for the remaining files with the new `DownloadSourceDisabled` feedback event of the library and a warning in the CLI.
+    - Infrastructure:
+      - The infrastructure publishes the IPNS name of the immutable files directory as a DNSLink record (`immutables.<network>.api.mithril.network`) in the DNS zone of the Mithril network.
+      - The `pre-release-preview` network uploads its immutable files to IPFS and publishes their directory with the `/ipns/immutables.pre-release-preview.api.mithril.network` DNSLink name.
+      - The default Kubo version of the infrastructure is upgraded to `v0.43.2`.
+  - The SNARK proof systems are enabled by default in the Mithril nodes, client and libraries. Only `mithril-stm` and `mithril-common` can still leave them out with `--no-default-features`.
+  - Mithril setup:
+    - The `signer` command of the Mithril setup runs a minimal setup orchestrator, which discovers, reviews in an interactive terminal table, validates and saves the signer configuration values.
+    - The review table of the `signer` command shows the status of each value, the description and errors of the selected one, and `Abort` and `Continue` buttons, with a popup listing the values in error, mouse wheel and paste support, then a result screen with the command to run.
+
+| Crate               | Version  |
+| ------------------- | -------- |
+| mithril-aggregator  | `0.11.6` |
+| mithril-client      | `0.15.6` |
+| mithril-client-cli  | `0.14.5` |
+| mithril-client-wasm | `0.11.1` |
+| mithril-common      | `0.9.3`  |
+| mithril-signer      | `1.3.1`  |
+| mithril-stm         | `0.14.4` |
 
 ## Mithril Distribution [2642.0] - 2026-10-20
 
