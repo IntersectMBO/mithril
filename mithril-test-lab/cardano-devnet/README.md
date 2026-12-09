@@ -68,6 +68,13 @@ ARTIFACTS_DIR=artifacts SLOT_LENGTH=0.5 EPOCH_LENGTH=120 ./devnet-run.sh
 # Cardano hard fork latest era at epoch: the epoch of the hard fork to Dijkstra (0 by default, cardano-node 11.2.0 or later only), the devnet forks to every era up to Conway at epoch 0
 ARTIFACTS_DIR=artifacts CARDANO_NODE_VERSION=11.2.0 CARDANO_HARD_FORK_LATEST_ERA_AT_EPOCH=2 ./devnet-run.sh
 
+# Start a full node on a database restored by the Mithril client, connected to the devnet pools
+# Restored DB path: the directory of the restored database
+cd artifacts && RESTORED_DB_PATH=/path/to/restored/db ./start-restored-node.sh
+
+# Stop the full node started on a restored database
+cd artifacts && ./stop-restored-node.sh
+
 # Logs devnet
 ARTIFACTS_DIR=artifacts LINES=10 ./devnet-log.sh
 
@@ -77,6 +84,28 @@ ARTIFACTS_DIR=artifacts ./devnet-query.sh
 # Stop devnet
 ARTIFACTS_DIR=artifacts ./devnet-stop.sh
 ```
+
+## One step run of the Leios devnet
+
+The Leios mode runs a Cardano node supporting Leios (here a release of `input-output-hk/ouroboros-leios` given by `CARDANO_BINARY_URL`) in the Dijkstra era from epoch 0, gives the pools BLS keys, makes the local roots trustable and shrinks the block body so that a transaction load overflows the blocks and gets endorser blocks announced and certified.
+
+```bash
+# Run the Leios devnet (cardano-node 11.2.0 or later, hard fork at epoch 0)
+# Use Leios: enables the Leios mode
+# Cardano binary URL: the archive of a Cardano node supporting Leios (the official release of the node version by default)
+# Active slots coefficient: a low value spaces the blocks so that a certifying block can follow its announcing block (1.0 by default)
+ARTIFACTS_DIR=artifacts CARDANO_NODE_VERSION=11.3.0 USE_LEIOS=true CARDANO_BINARY_URL=https://github.com/input-output-hk/ouroboros-leios/releases/download/rc-2026w49/cardano-node-leios-x86_64-linux.tar.gz SLOT_LENGTH=0.2 EPOCH_LENGTH=100 ACTIVE_SLOTS_COEFF=0.1 ./devnet-run.sh
+
+# The transaction load is started with the devnet and restarted at each stake delegation round
+# Submit a transaction load on node-pool1 for a bounded duration with a custom rate (80 transactions per second for 120 seconds by default)
+# Load TPS: the target rate of the transaction load
+# Load duration: the duration of the transaction load in seconds
+cd artifacts && LOAD_TPS=80 LOAD_DURATION=120 ./load-mithril.sh
+```
+
+The archives of the Leios node no longer ship the `tx-firehose` binary of the transaction load from `rc-2026w48`: the devnet then downloads it from the archive given by `TX_FIREHOSE_BINARY_URL` (the `rc-2026w47` release by default).
+
+The Leios periods and the block body size of the generated genesis are tuned for the devnet and can be overridden with `LEIOS_ANNOUNCEMENT_PERIOD_MS`, `LEIOS_VOTE_PERIOD_MS`, `LEIOS_DIFFUSION_PERIOD_MS` and `LEIOS_MAX_BLOCK_BODY_SIZE`.
 
 ## Step by step run with custom configuration
 

@@ -22,6 +22,17 @@ TX_ID_OUTPUT_FILE=transaction-hashes.txt
 SUB_TX_ID_OUTPUT_FILE=sub-transaction-hashes.txt
 BLOCK_HASH_OUTPUT_FILE=block-hashes.txt
 TOP_TX_FEE=500000
+# Wait for the blocks with short delays when the epochs last at least 8s: with shorter epochs, shorter payments
+# let a retried protocol parameters update land after its activation epoch
+if awk "BEGIN { exit !(${EPOCH_LENGTH} * ${SLOT_LENGTH} >= 8) }"; then
+  NEXT_BLOCK_WAIT_ROUNDS_MAX=120
+  NEXT_BLOCK_WAIT_ROUND_DELAY=0.5
+  TARGET_BLOCK_REACHED_DELAY=0
+else
+  NEXT_BLOCK_WAIT_ROUNDS_MAX=30
+  NEXT_BLOCK_WAIT_ROUND_DELAY=2
+  TARGET_BLOCK_REACHED_DELAY=2
+fi
 cat >> payment-mithril.sh <<EOF
 #!/usr/bin/env bash
 set -e
@@ -35,9 +46,9 @@ SUB_TX_PAYMENT_ATTEMPTED=false
 # Wait for a number of blocks has elapsed
 function wait_for_elapsed_blocks {
     CARDANO_BLOCK_OFFSET=\$1
-    CARDANO_NEXT_BLOCK_WAIT_ROUNDS_MAX=30
+    CARDANO_NEXT_BLOCK_WAIT_ROUNDS_MAX=${NEXT_BLOCK_WAIT_ROUNDS_MAX}
     CARDANO_NEXT_BLOCK_WAIT_ROUNDS=1
-    CARDANO_NEXT_BLOCK_WAIT_ROUND_DELAY=2
+    CARDANO_NEXT_BLOCK_WAIT_ROUND_DELAY=${NEXT_BLOCK_WAIT_ROUND_DELAY}
     CURRENT_CARDANO_BLOCK=\$(CARDANO_NODE_SOCKET_PATH=node-pool${N}/ipc/node.sock $CARDANO_CLI $CARDANO_CLI_ERA query tip \\
         --testnet-magic ${NETWORK_MAGIC} \\
         | jq  -r '.block')
@@ -52,7 +63,7 @@ function wait_for_elapsed_blocks {
             sleep \$CARDANO_NEXT_BLOCK_WAIT_ROUND_DELAY
         else
             echo ">>>> Cardano target block is reached [current: \$CARDANO_BLOCK, target: \$CARDANO_BLOCK_TARGET] [attempt \$CARDANO_NEXT_BLOCK_WAIT_ROUNDS]"
-            sleep \$CARDANO_NEXT_BLOCK_WAIT_ROUND_DELAY
+            sleep ${TARGET_BLOCK_REACHED_DELAY}
             break
         fi
         CARDANO_NEXT_BLOCK_WAIT_ROUNDS=\$(( \$CARDANO_NEXT_BLOCK_WAIT_ROUNDS + 1 ))

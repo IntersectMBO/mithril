@@ -49,6 +49,16 @@ if [[ "${NODES}" = *"dmq"* ]] || [[ "${NODES}" = "*" ]]; then
     echo
 fi
 
+# Start the transaction load of the Leios mode
+if [[ "${USE_LEIOS}" == "true" ]]; then
+    echo "====================================================================="
+    echo " Start Leios transaction load"
+    echo "====================================================================="
+    echo
+    ./load-mithril.sh
+    echo
+fi
+
 # Schedule stake delegation
 echo "====================================================================="
 echo " Schedule Cardano Stake Delegation"
@@ -63,6 +73,10 @@ do
     DELEGATION_ROUND=$(( $DELEGATION_ROUND + 1 ))
     echo ">> Run stakes delegation round #${DELEGATION_ROUND}!"
     DELEGATION_ROUND=${DELEGATION_ROUND} ./delegate.sh
+    if [[ "${USE_LEIOS}" == "true" ]]; then
+        echo ">> Restart the Leios transaction load"
+        ./load-mithril.sh
+    fi
 done
 echo
 
