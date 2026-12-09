@@ -141,6 +141,11 @@
             "verification-key": {
               "url": "https://raw.githubusercontent.com/IntersectMBO/mithril/main/mithril-infra/configuration/pre-release-preview/ancillary.vkey"
             }
+          },
+          "ipfs": {
+            "immutable-archives": {
+              "ipns-name": "/ipns/immutables.pre-release-preview.api.mithril.network"
+            }
           }
         }
       },
