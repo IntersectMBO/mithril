@@ -63,7 +63,9 @@ The rollout plan of the DMQ network is the following:
   - [x] Activation of the fallback to the legacy signature registration mechanism for all SPOs
   - [x] Release of an updated guide for setting up a DMQ node in the SPO infrastructure
   - [x] Monitoring and support for SPOs running DMQ nodes
-- [ ] **Distribution +4**: `stable` on the `release-preprod` and `release-mainnet` networks
+- [x] **Distribution [2650](https://github.com/IntersectMBO/mithril/releases/tag/2650.0)**: `beta` on the `release-preprod` and `release-mainnet` networks with fallback
+  - [x] Upgraded the DMQ node to version `0.8.0.0` on the `pre-release-preview`, `release-preprod` and `release-mainnet` networks
+- [ ] **Distribution +5**: `stable` on the `release-preprod` and `release-mainnet` networks
   - [ ] Deactivation of the fallback to the legacy signature registration mechanism for all SPOs
   - [ ] Monitoring and support for SPOs running DMQ nodes.
 
