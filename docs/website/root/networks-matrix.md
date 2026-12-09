@@ -9,7 +9,7 @@ import TabItem from '@theme/TabItem';
 
 Here is an updated list of all **Mithril networks**, including their configurations and current statuses:
 
-> Last update: 10/22/2026
+> Last update: 12/09/2026
 
 <Tabs>
   <TabItem value="mainnet" label="Mainnet" default>
