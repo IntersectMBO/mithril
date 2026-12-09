@@ -91,7 +91,7 @@ for SIGNER_TYPE in $SIGNER_TYPES; do
       cat /home/curry/docker/cardano/config/$CARDANO_CONFIGURATION_VERSION/${var.cardano_network}/cardano-node/topology.json | jq 'del(.peerSnapshotFile)' | jq 'del(.bootstrapPeers)' | jq '.useLedgerAfterSlot = -1' | jq '.publicRoots = []' | jq '.localRoots[0].accessPoints[0] |= . + { "address": "${google_compute_address.mithril-external-address.address}", "port": ${local.mithril_signers_relay_cardano_port[each.key]}}' | jq '.localRoots[0].trustable = true' > /home/curry/data/${var.cardano_network}/mithril-signer-${each.key}/cardano/pool/topology-block-producer.json
 
       # Setup cardano node relay topology
-      cat /home/curry/docker/cardano/config/$CARDANO_CONFIGURATION_VERSION/${var.cardano_network}/cardano-node/topology.json > /home/curry/data/${var.cardano_network}/mithril-signer-${each.key}/cardano/relay/topology-relay.json
+      cat /home/curry/docker/cardano/config/$CARDANO_CONFIGURATION_VERSION/${var.cardano_network}/cardano-node/topology.json | jq '.localRoots += [{"accessPoints": [{"address": "cardano-node-block-producer-signer-${each.key}", "port": ${local.mithril_signers_block_producer_cardano_port[each.key]}}], "advertise": false, "trustable": false, "valency": 1}]' > /home/curry/data/${var.cardano_network}/mithril-signer-${each.key}/cardano/relay/topology-relay.json
       
       # Copy peer snapshot file (if exists)
       if [ -f "/home/curry/docker/cardano/config/$CARDANO_CONFIGURATION_VERSION/${var.cardano_network}/cardano-node/peer-snapshot.json" ]; then
