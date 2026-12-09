@@ -51,6 +51,7 @@ As a minor extension, we have adopted a slightly different versioning convention
     - The Mithril client library and CLI retry with increasing timeouts when the Kubo node is slow to find a file, and report when IPFS is disabled for the remaining files with the new `DownloadSourceDisabled` feedback event of the library and a warning in the CLI.
     - When the Mithril aggregator re-creates immutable files archives (e.g. after clearing their cache), it uploads them to IPFS again and unpins the previous ones so they can be garbage collected.
     - The Mithril aggregator retries the creation and the listing of the immutable files directory in IPFS, and allows up to 3 minutes for each listing attempt, as it is slow on a Kubo node with a cold cache.
+    - The default Kubo version of the infrastructure is upgraded to `v0.43.2`.
   - The SNARK proof systems are enabled by default in the Mithril nodes, client and libraries. Only `mithril-stm` and `mithril-common` can still leave them out with `--no-default-features`.
   - Mithril setup:
     - The `signer` command of the Mithril setup runs a minimal setup orchestrator, which discovers, reviews in an interactive terminal table, validates and saves the signer configuration values.

@@ -328,7 +328,9 @@ mod tests {
             let install_dir = KuboArchiveProvider::default_install_dir().unwrap();
 
             assert_eq!(
-                dirs::cache_dir().unwrap().join("mithril/kubo/v0.43.1"),
+                dirs::cache_dir()
+                    .unwrap()
+                    .join(format!("mithril/kubo/{KUBO_VERSION}")),
                 install_dir
             );
         }
