@@ -18,7 +18,7 @@ All the commands below are run locally and require [Docker](https://docs.docker.
 Export the environment variables:
 
 ```bash
-export IPFS_IMAGE=ipfs/kubo:v0.43.1
+export IPFS_IMAGE=ipfs/kubo:v0.43.2
 export KEY_DIRECTORY=$(mktemp -d)
 ```
 

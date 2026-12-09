@@ -33,7 +33,7 @@ fetch() {
 }
 
 find_last_released_version_from_github() {
-  # The latest release url redirects to the url of its tag (e.g. "https://github.com/ipfs/kubo/releases/tag/v0.43.1")
+  # The latest release url redirects to the url of its tag (e.g. "https://github.com/ipfs/kubo/releases/tag/v0.43.2")
   fetch --head --output /dev/null --write-out '%{url_effective}' "${GITHUB_RELEASES}/latest" |
     awk -F/ '$NF ~ /^v[0-9]+[.][0-9]+[.][0-9]+$/ { print $NF; found = 1 } END { if (!found) exit 1 }'
 }

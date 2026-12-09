@@ -9,7 +9,7 @@
 set -euo pipefail
 
 DEPLOYMENT=${DEPLOYMENT:-binary}
-KUBO_VERSION=${KUBO_VERSION:-v0.43.1}
+KUBO_VERSION=${KUBO_VERSION:-v0.43.2}
 PUBLIC_IP_ADDRESS=${PUBLIC_IP_ADDRESS:-}
 IPNS_NAME=${IPNS_NAME:-}
 PROVIDE_WATCHDOG=${PROVIDE_WATCHDOG:-true}
@@ -47,7 +47,7 @@ Required variables:
 Optional variables:
   DEPLOYMENT         'binary' (default) or 'docker'
   PUBLIC_IP_ADDRESS  Public IPv4 or IPv6 address announced by the node, if it is behind a NAT
-  KUBO_VERSION       Kubo version to install (default: v0.43.1)
+  KUBO_VERSION       Kubo version to install (default: v0.43.2)
   PROVIDE_WATCHDOG   'false' to not restart the node when its DHT provide workers stay stuck (default: true)
 
 Options:
@@ -81,7 +81,7 @@ check_dependencies() {
 check_variables() {
     [ -n "$IPNS_NAME" ] || fail "Required environment variable IPNS_NAME is not set (see --help)."
     [[ "$IPNS_NAME" =~ ^/ipns/[A-Za-z0-9.-]+$ ]] || fail "IPNS_NAME must look like '/ipns/<name>', got '$IPNS_NAME'."
-    [[ "$KUBO_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || fail "KUBO_VERSION must look like 'v0.43.1', got '$KUBO_VERSION'."
+    [[ "$KUBO_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || fail "KUBO_VERSION must look like 'v0.43.2', got '$KUBO_VERSION'."
     [ "$DEPLOYMENT" = "binary" ] || [ "$DEPLOYMENT" = "docker" ] || fail "DEPLOYMENT must be 'binary' or 'docker', got '$DEPLOYMENT'."
     [ "$PROVIDE_WATCHDOG" = "true" ] || [ "$PROVIDE_WATCHDOG" = "false" ] || fail "PROVIDE_WATCHDOG must be 'true' or 'false', got '$PROVIDE_WATCHDOG'."
 }

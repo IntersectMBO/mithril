@@ -34,7 +34,7 @@ Note that this guide works only on a Linux machine.
 
 :::
 
-- **Kubo** `v0.43.1` or newer (installed by the setup script)
+- **Kubo** `v0.43.2` or newer (installed by the setup script)
 - Run the setup with a user that has full `sudo` rights, and access to Docker (eg, member of the `docker` group) for the Docker deployment
 - Meet the [Hardware](#hardware) and [Connectivity](#connectivity) requirements
 - Open the IPFS swarm port `4001` (TCP and UDP) for inbound and outbound traffic, for example with `ufw`:
@@ -119,7 +119,7 @@ DEPLOYMENT=docker IPNS_NAME=**YOUR_IPNS_NAME** bash setup_ipfs_replica.sh
 The script also supports these optional variables:
 
 - `PUBLIC_IP_ADDRESS`: the **public** IPv4 or IPv6 address announced by the node, if the machine is behind a NAT
-- `KUBO_VERSION`: the Kubo version to install (`v0.43.1` by default)
+- `KUBO_VERSION`: the Kubo version to install (`v0.43.2` by default)
 - `PROVIDE_WATCHDOG`: `false` to not restart the node when its DHT provide workers stay stuck (`true` by default, see the [Provide watchdog](#provide-watchdog) section).
 
 Run `bash setup_ipfs_replica.sh --help` to display all the variables.
@@ -187,26 +187,26 @@ The following sections describe the manual steps run by the setup and verificati
 To download the Kubo binary and its checksum, run:
 
 ```bash
-curl --fail -sLO https://github.com/ipfs/kubo/releases/download/v0.43.1/kubo_v0.43.1_linux-amd64.tar.gz
-curl --fail -sLO https://github.com/ipfs/kubo/releases/download/v0.43.1/kubo_v0.43.1_linux-amd64.tar.gz.sha512
+curl --fail -sLO https://github.com/ipfs/kubo/releases/download/v0.43.2/kubo_v0.43.2_linux-amd64.tar.gz
+curl --fail -sLO https://github.com/ipfs/kubo/releases/download/v0.43.2/kubo_v0.43.2_linux-amd64.tar.gz.sha512
 ```
 
 Verify the checksum of the archive:
 
 ```bash
-sha512sum -c kubo_v0.43.1_linux-amd64.tar.gz.sha512
+sha512sum -c kubo_v0.43.2_linux-amd64.tar.gz.sha512
 ```
 
 You should see:
 
 ```bash
-kubo_v0.43.1_linux-amd64.tar.gz: OK
+kubo_v0.43.2_linux-amd64.tar.gz: OK
 ```
 
 Then, extract the binary:
 
 ```bash
-tar -xzf kubo_v0.43.1_linux-amd64.tar.gz --strip-components=1 kubo/ipfs
+tar -xzf kubo_v0.43.2_linux-amd64.tar.gz --strip-components=1 kubo/ipfs
 ```
 
 And test that the binary works:
@@ -218,7 +218,7 @@ And test that the binary works:
 You should see:
 
 ```bash
-ipfs version 0.43.1
+ipfs version 0.43.2
 ```
 
 :::tip
@@ -509,7 +509,7 @@ docker run -d --name mithril-ipfs --restart always \
   -v /opt/mithril-ipfs/container-init.d:/container-init.d:ro \
   -v /opt/mithril-ipfs/replicate-immutable-archives.sh:/usr/local/bin/replicate-immutable-archives.sh:ro \
   -p 4001:4001 -p 4001:4001/udp \
-  ipfs/kubo:v0.43.1
+  ipfs/kubo:v0.43.2
 ```
 
 Then, create an `ipfs_node` shell function to run Kubo commands in the container:
