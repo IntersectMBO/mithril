@@ -55,6 +55,11 @@ impl Store {
     pub fn unset(&mut self, key: &str) {
         self.entries.remove(key);
     }
+
+    /// Iterate over the set entries, ordered by key
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Entry)> {
+        self.entries.iter().map(|(key, entry)| (key.as_str(), entry))
+    }
 }
 
 #[cfg(test)]
@@ -116,5 +121,43 @@ mod tests {
         store.unset("network");
 
         assert_eq!(Store::default(), store);
+    }
+
+    #[test]
+    fn iter_returns_nothing_when_store_is_empty() {
+        let store = Store::default();
+
+        assert_eq!(0, store.iter().count());
+    }
+
+    #[test]
+    fn iter_returns_the_set_entries_ordered_by_key() {
+        let mut store = Store::default();
+        store.set("network", "preview", Origin::Guessed);
+        store.set("aggregator_endpoint", "https://aggregator", Origin::User);
+        store.set("run_interval", "60000", Origin::Default);
+        store.unset("run_interval");
+
+        let entries: Vec<(&str, &Entry)> = store.iter().collect();
+
+        assert_eq!(
+            vec![
+                (
+                    "aggregator_endpoint",
+                    &Entry {
+                        value: "https://aggregator".to_string(),
+                        origin: Origin::User
+                    }
+                ),
+                (
+                    "network",
+                    &Entry {
+                        value: "preview".to_string(),
+                        origin: Origin::Guessed
+                    }
+                ),
+            ],
+            entries
+        );
     }
 }
