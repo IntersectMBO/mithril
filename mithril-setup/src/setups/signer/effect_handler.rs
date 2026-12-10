@@ -166,6 +166,7 @@ mod tests {
             database_dir: Some(PathBuf::from("/cardano/db")),
             network: Some(CardanoNetwork::Preview),
             kes_key_path: Some(PathBuf::from("/cardano/keys/kes.skey")),
+            service_user: Some("cardano".to_string()),
             ..CardanoDiscovery::dummy()
         })
     }

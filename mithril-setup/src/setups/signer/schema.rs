@@ -6,6 +6,9 @@ use crate::rules::{
 };
 use crate::schema::{FieldSpec, Presence};
 
+/// Key of the user running the Cardano node, the signer service runs as this user
+pub const SERVICE_USER: &str = "service_user";
+
 /// Key of the distribution of the Mithril binaries to install
 pub const MITHRIL_DISTRIBUTION: &str = "mithril_distribution";
 
@@ -86,6 +89,14 @@ fn endpoint_rules() -> Vec<FieldRule> {
 pub fn signer_schema() -> Vec<FieldSpec> {
     vec![
         // Installation
+        FieldSpec {
+            key: SERVICE_USER,
+            label: "Service user",
+            description: "User running the Cardano node, the signer service runs as this user to read its socket and keys",
+            presence: Presence::Required,
+            rules: vec![no_whitespace()],
+            default: None,
+        },
         FieldSpec {
             key: MITHRIL_DISTRIBUTION,
             label: "Mithril distribution",
@@ -246,6 +257,7 @@ mod tests {
     fn valid_store() -> Store {
         let mut store = Store::default();
         for (key, value) in [
+            (SERVICE_USER, "cardano"),
             (MITHRIL_DISTRIBUTION, "latest"),
             (CARDANO_NODE_SOCKET_PATH, "/ipc/node.socket"),
             (DB_DIRECTORY, "/cardano/db"),
@@ -294,6 +306,34 @@ mod tests {
                 "{adapter_type}"
             );
         }
+    }
+
+    #[test]
+    fn service_user_is_required() {
+        let mut store = valid_store();
+        store.unset(SERVICE_USER);
+
+        assert_eq!(
+            Err(vec![FieldError::new(
+                SERVICE_USER,
+                "Service user is required"
+            )]),
+            check_store(&signer_schema(), &store)
+        );
+    }
+
+    #[test]
+    fn service_user_rejects_whitespace() {
+        let mut store = valid_store();
+        store.set(SERVICE_USER, "cardano node", Origin::User);
+
+        assert_eq!(
+            Err(vec![FieldError::new(
+                SERVICE_USER,
+                "'cardano node' contains whitespace"
+            )]),
+            check_store(&signer_schema(), &store)
+        );
     }
 
     #[test]
