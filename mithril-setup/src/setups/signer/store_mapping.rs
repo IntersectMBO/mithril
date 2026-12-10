@@ -8,7 +8,7 @@ use crate::setups::signer::{
     AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DB_DIRECTORY, ERA_READER_ADAPTER_PARAMS,
     ERA_READER_ADAPTER_TYPE, KES_SECRET_KEY_PATH, NETWORK, NETWORK_MAGIC,
     OPERATIONAL_CERTIFICATE_PATH, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG, RUN_INTERVAL,
-    STORE_RETENTION_LIMIT,
+    SERVICE_USER, STORE_RETENTION_LIMIT,
 };
 use crate::store::{Origin, Store};
 
@@ -61,6 +61,7 @@ impl SignerStore for Store {
     fn from_discovery(discovery: &CardanoDiscovery) -> Self {
         let path_value = |path: &Option<_>| path.as_deref().map(|p: &Path| p.display().to_string());
         let facts = [
+            (SERVICE_USER, discovery.service_user.clone()),
             (CARDANO_NODE_SOCKET_PATH, path_value(&discovery.socket_path)),
             (DB_DIRECTORY, path_value(&discovery.database_dir)),
             (NETWORK, discovery.network.map(|n| n.name().to_string())),
@@ -215,6 +216,16 @@ mod tests {
     }
 
     #[test]
+    fn maps_the_service_user() {
+        let store = Store::from_discovery(&CardanoDiscovery {
+            service_user: Some("cardano".to_string()),
+            ..CardanoDiscovery::dummy()
+        });
+
+        assert_eq!(discovered("cardano"), store.get(SERVICE_USER).cloned());
+    }
+
+    #[test]
     fn maps_the_socket_path_and_database_dir() {
         let store = Store::from_discovery(&CardanoDiscovery {
             socket_path: Some(PathBuf::from("/ipc/node.socket")),
@@ -266,6 +277,7 @@ mod tests {
             network: Some(CardanoNetwork::Preview),
             kes_key_path: Some(PathBuf::from("/cardano/keys/kes.skey")),
             operational_certificate_path: Some(PathBuf::from("/cardano/keys/node.cert")),
+            service_user: Some("cardano".to_string()),
             ..CardanoDiscovery::dummy()
         });
 
