@@ -6,6 +6,9 @@ use crate::rules::{
 };
 use crate::schema::{FieldSpec, Presence};
 
+/// Key of the distribution of the Mithril binaries to install
+pub const MITHRIL_DISTRIBUTION: &str = "mithril_distribution";
+
 /// Key of the Cardano node socket path
 pub const CARDANO_NODE_SOCKET_PATH: &str = "cardano_node_socket_path";
 
@@ -82,6 +85,15 @@ fn endpoint_rules() -> Vec<FieldRule> {
 /// Configuration values expected to setup a Mithril signer
 pub fn signer_schema() -> Vec<FieldSpec> {
     vec![
+        // Installation
+        FieldSpec {
+            key: MITHRIL_DISTRIBUTION,
+            label: "Mithril distribution",
+            description: "Distribution of the Mithril signer to install: latest, unstable or a distribution version such as 2617.0",
+            presence: Presence::Required,
+            rules: vec![no_whitespace()],
+            default: Some("latest"),
+        },
         // Cardano node
         FieldSpec {
             key: CARDANO_NODE_SOCKET_PATH,
@@ -226,14 +238,15 @@ pub fn signer_schema() -> Vec<FieldSpec> {
 
 #[cfg(test)]
 mod tests {
-    use crate::schema::{FieldError, check_store};
-    use crate::store::{Origin, Store};
+    use crate::schema::{FieldError, apply_defaults, check_store};
+    use crate::store::{Entry, Origin, Store};
 
     use super::*;
 
     fn valid_store() -> Store {
         let mut store = Store::default();
         for (key, value) in [
+            (MITHRIL_DISTRIBUTION, "latest"),
             (CARDANO_NODE_SOCKET_PATH, "/ipc/node.socket"),
             (DB_DIRECTORY, "/cardano/db"),
             (NETWORK, "preview"),
@@ -281,6 +294,47 @@ mod tests {
                 "{adapter_type}"
             );
         }
+    }
+
+    #[test]
+    fn mithril_distribution_defaults_to_latest() {
+        let store = apply_defaults(&signer_schema(), Store::default());
+
+        assert_eq!(
+            Some(&Entry {
+                value: "latest".to_string(),
+                origin: Origin::Default
+            }),
+            store.get(MITHRIL_DISTRIBUTION)
+        );
+    }
+
+    #[test]
+    fn mithril_distribution_accepts_latest_unstable_and_distribution_versions() {
+        for distribution in ["latest", "unstable", "2617.0", "2603.1-pre"] {
+            let mut store = valid_store();
+            store.set(MITHRIL_DISTRIBUTION, distribution, Origin::User);
+
+            assert_eq!(
+                Ok(()),
+                check_store(&signer_schema(), &store),
+                "{distribution}"
+            );
+        }
+    }
+
+    #[test]
+    fn mithril_distribution_rejects_whitespace() {
+        let mut store = valid_store();
+        store.set(MITHRIL_DISTRIBUTION, "2617.0 ", Origin::User);
+
+        assert_eq!(
+            Err(vec![FieldError::new(
+                MITHRIL_DISTRIBUTION,
+                "'2617.0 ' contains whitespace"
+            )]),
+            check_store(&signer_schema(), &store)
+        );
     }
 
     #[test]
