@@ -7,9 +7,14 @@ use tracing::info;
 use crate::CommandContext;
 use crate::runner::{RunOutcome, run};
 use crate::setups::signer::{
-    SIGNER_GUESS_KEYS, SIGNER_SETUP_RESULT, SignerEffectHandler, signer_schema,
+    NETWORK, NETWORK_MAGIC, SIGNER_SETUP_RESULT, SignerEffectHandler, signer_schema,
 };
 use crate::tui::user_interface::TuiUserInterface;
+
+/// Keys of the store values the signer values are guessed from: the Cardano network
+///
+/// See [network_from_store].
+pub const SIGNER_GUESS_KEYS: [&str; 2] = [NETWORK, NETWORK_MAGIC];
 
 /// Set up a Mithril signer
 #[derive(Parser, Debug, Clone)]
