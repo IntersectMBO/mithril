@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::discovery::cardano::{CardanoDiscoverer, NodeDiscoverer};
-use crate::guessing::{MithrilNetworksSignerGuesser, SignerGuesser};
+use crate::guessing::{MithrilNetworksSignerGuesserConfig, SignerGuesserConfig};
 use crate::runner::{EffectHandler, SetupResult};
 use crate::schema::{FieldError, apply_defaults, check_store};
 use crate::setups::signer::{
@@ -23,13 +23,13 @@ pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
 /// Effect handler performing the I/O needed to setup a Mithril signer
 pub struct SignerEffectHandler {
     discoverer: Arc<dyn NodeDiscoverer>,
-    guesser: Arc<dyn SignerGuesser>,
+    guesser: Arc<dyn SignerGuesserConfig>,
 }
 
 impl SignerEffectHandler {
     /// Create an effect handler discovering the Cardano node with the given discoverer, and
     /// guessing the signer values with the given guesser
-    pub fn new(discoverer: Arc<dyn NodeDiscoverer>, guesser: Arc<dyn SignerGuesser>) -> Self {
+    pub fn new(discoverer: Arc<dyn NodeDiscoverer>, guesser: Arc<dyn SignerGuesserConfig>) -> Self {
         Self {
             discoverer,
             guesser,
@@ -41,7 +41,7 @@ impl SignerEffectHandler {
     pub fn host() -> Self {
         Self::new(
             Arc::new(CardanoDiscoverer::host()),
-            Arc::new(MithrilNetworksSignerGuesser::embedded()),
+            Arc::new(MithrilNetworksSignerGuesserConfig::embedded()),
         )
     }
 }
@@ -87,7 +87,7 @@ mod tests {
     use anyhow::anyhow;
 
     use crate::discovery::cardano::{CardanoDiscovery, CardanoDiscoveryError};
-    use crate::guessing::{CardanoNetwork, SignerGuess};
+    use crate::guessing::{CardanoNetwork, SignerGuessedConfig};
     use crate::setups::signer::{
         AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
         ENABLE_METRICS_SERVER, METRICS_SERVER_IP, NETWORK, NETWORK_MAGIC,
@@ -120,11 +120,11 @@ mod tests {
         }
     }
 
-    impl SignerGuesser for SpySignerGuesser {
-        fn guess(&self, network: CardanoNetwork) -> SignerGuess {
+    impl SignerGuesserConfig for SpySignerGuesser {
+        fn guess(&self, network: CardanoNetwork) -> SignerGuessedConfig {
             self.guessed_networks.lock().unwrap().push(network);
 
-            SignerGuess {
+            SignerGuessedConfig {
                 aggregator_endpoint: Some(format!(
                     "https://aggregator.{}.example.com/aggregator",
                     network.name()

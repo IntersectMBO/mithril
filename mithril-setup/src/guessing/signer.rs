@@ -8,7 +8,7 @@ use crate::guessing::{CardanoNetwork, MithrilNetworks, ReaderAdapter, SignerRunt
 ///
 /// A value that can't be guessed is `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignerGuess {
+pub struct SignerGuessedConfig {
     /// Endpoint of the aggregator of the Mithril network
     pub aggregator_endpoint: Option<String>,
 
@@ -31,19 +31,19 @@ pub struct SignerGuess {
 }
 
 /// Guesses the configuration values of a Mithril signer
-pub trait SignerGuesser: Send + Sync {
+pub trait SignerGuesserConfig: Send + Sync {
     /// Guess the configuration values of a signer running on the given Cardano network
-    fn guess(&self, network: CardanoNetwork) -> SignerGuess;
+    fn guess(&self, network: CardanoNetwork) -> SignerGuessedConfig;
 }
 
 /// Guesses the configuration values of a Mithril signer from the known Mithril networks
 ///
 /// The signer joins the first Mithril network running on its Cardano network.
-pub struct MithrilNetworksSignerGuesser {
+pub struct MithrilNetworksSignerGuesserConfig {
     mithril_networks: MithrilNetworks,
 }
 
-impl MithrilNetworksSignerGuesser {
+impl MithrilNetworksSignerGuesserConfig {
     /// Create a guesser picking the Mithril network among the given ones
     pub fn new(mithril_networks: MithrilNetworks) -> Self {
         Self { mithril_networks }
@@ -55,15 +55,15 @@ impl MithrilNetworksSignerGuesser {
     }
 }
 
-impl SignerGuesser for MithrilNetworksSignerGuesser {
-    fn guess(&self, network: CardanoNetwork) -> SignerGuess {
+impl SignerGuesserConfig for MithrilNetworksSignerGuesserConfig {
+    fn guess(&self, network: CardanoNetwork) -> SignerGuessedConfig {
         let defaults = SignerRuntimeDefaults::from_cardano_network(network);
         let mithril_network = self.mithril_networks.select(network, None);
         let era_reader = mithril_network.and_then(|network| network.era_reader.as_ref());
         let protocol_configuration_reader =
             mithril_network.and_then(|network| network.protocol_configuration_reader.as_ref());
 
-        SignerGuess {
+        SignerGuessedConfig {
             aggregator_endpoint: mithril_network
                 .and_then(|network| network.aggregator_endpoint.clone()),
             era_reader_adapter_type: era_reader.map(|reader| reader.adapter_type.clone()),
@@ -143,7 +143,7 @@ mod tests {
         }
     }"#;
 
-    fn guesser() -> MithrilNetworksSignerGuesser {
+    fn guesser() -> MithrilNetworksSignerGuesserConfig {
         let readers_configuration = HashMap::from([(
             "first-preview".to_string(),
             ReadersConfiguration {
@@ -157,22 +157,22 @@ mod tests {
         let mithril_networks =
             MithrilNetworks::parse(NETWORKS_JSON, &readers_configuration).unwrap();
 
-        MithrilNetworksSignerGuesser::new(mithril_networks)
+        MithrilNetworksSignerGuesserConfig::new(mithril_networks)
     }
 
     fn parse_json(value: Option<String>) -> Value {
         serde_json::from_str(&value.expect("Expected a JSON value, got None")).unwrap()
     }
 
-    fn guesser_without_mithril_network() -> MithrilNetworksSignerGuesser {
+    fn guesser_without_mithril_network() -> MithrilNetworksSignerGuesserConfig {
         let mithril_networks = MithrilNetworks::parse("{}", &HashMap::new()).unwrap();
 
-        MithrilNetworksSignerGuesser::new(mithril_networks)
+        MithrilNetworksSignerGuesserConfig::new(mithril_networks)
     }
 
     #[test]
     fn guesser_is_usable_as_a_signer_guesser() {
-        let guesser: Arc<dyn SignerGuesser> = Arc::new(guesser_without_mithril_network());
+        let guesser: Arc<dyn SignerGuesserConfig> = Arc::new(guesser_without_mithril_network());
 
         let guess = guesser.guess(CardanoNetwork::Preview);
 
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn embedded_guesser_guesses_the_local_aggregator_on_the_devnet() {
-        let guess = MithrilNetworksSignerGuesser::embedded().guess(CardanoNetwork::Devnet);
+        let guess = MithrilNetworksSignerGuesserConfig::embedded().guess(CardanoNetwork::Devnet);
 
         assert_eq!(
             Some("http://localhost:8080/aggregator".to_string()),
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn embedded_guesser_guesses_an_aggregator_and_readers_for_each_public_network() {
-        let guesser = MithrilNetworksSignerGuesser::embedded();
+        let guesser = MithrilNetworksSignerGuesserConfig::embedded();
 
         for network in [
             CardanoNetwork::Mainnet,

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::discovery::cardano::CardanoDiscovery;
-use crate::guessing::{CardanoNetwork, SignerGuess};
+use crate::guessing::{CardanoNetwork, SignerGuessedConfig};
 use crate::setups::signer::{
     AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DB_DIRECTORY, ERA_READER_ADAPTER_PARAMS,
     ERA_READER_ADAPTER_TYPE, KES_SECRET_KEY_PATH, NETWORK, NETWORK_MAGIC,
@@ -120,7 +120,7 @@ fn magic_is_private(store: &Store) -> bool {
 /// A guessed value is written only on a key that is unset, already guessed or set to its default,
 /// so that the discovered and user values are kept. A value that can't be guessed unsets a previously guessed
 /// value, so that a value guessed for another network is not kept.
-pub fn apply_guess(mut store: Store, guess: &SignerGuess) -> Store {
+pub fn apply_guess(mut store: Store, guess: &SignerGuessedConfig) -> Store {
     let values = [
         (AGGREGATOR_ENDPOINT, guess.aggregator_endpoint.clone()),
         (
@@ -459,8 +459,8 @@ mod tests {
         }
     }
 
-    fn full_guess() -> SignerGuess {
-        SignerGuess {
+    fn full_guess() -> SignerGuessedConfig {
+        SignerGuessedConfig {
             aggregator_endpoint: Some("https://aggregator.example.com/aggregator".to_string()),
             era_reader_adapter_type: Some("cardano-chain".to_string()),
             era_reader_adapter_params: Some(r#"{"address":"addr_era"}"#.to_string()),
@@ -505,7 +505,7 @@ mod tests {
     fn leaves_none_values_unset() {
         let store = apply_guess(
             Store::default(),
-            &SignerGuess {
+            &SignerGuessedConfig {
                 aggregator_endpoint: None,
                 era_reader_adapter_type: None,
                 era_reader_adapter_params: None,
@@ -567,7 +567,7 @@ mod tests {
 
         let store = apply_guess(
             store,
-            &SignerGuess {
+            &SignerGuessedConfig {
                 aggregator_endpoint: None,
                 ..full_guess()
             },
@@ -587,7 +587,7 @@ mod tests {
 
         let store = apply_guess(
             store,
-            &SignerGuess {
+            &SignerGuessedConfig {
                 aggregator_endpoint: None,
                 ..full_guess()
             },
