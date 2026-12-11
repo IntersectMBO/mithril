@@ -1,5 +1,6 @@
 use anyhow::Context;
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use slog::{Logger, debug, warn};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +12,8 @@ use mithril_persistence::store::StakeStorer;
 
 use crate::ServeCommandDependenciesContainer;
 use crate::entities::OpenMessage;
+
+use super::signed_entity_type_availability_tracker::SignedEntityTypeAvailabilityTracker;
 
 /// Configuration structure dedicated to the AggregatorRuntime.
 #[derive(Debug, Clone)]
@@ -138,6 +141,15 @@ pub trait AggregatorRunnerTrait: Sync + Send {
         last_time_point: &TimePoint,
     ) -> StdResult<bool>;
 
+    /// Record the signed entity types available at the given time point, to know from when the
+    /// signers can sign each of them.
+    async fn record_available_signed_entity_types(&self, time_point: &TimePoint) -> StdResult<()>;
+
+    /// Get the start of the signing window of an open message: the time at which its signed
+    /// entity type was first seen available, or the creation time of the open message if it is
+    /// earlier or if the signed entity type was not recorded.
+    fn get_signing_window_start(&self, open_message: &OpenMessage) -> DateTime<Utc>;
+
     /// Increment the runtime cycle success metric.
     fn increment_runtime_cycle_success_since_startup_counter(&self);
 
@@ -149,6 +161,7 @@ pub trait AggregatorRunnerTrait: Sync + Send {
 /// holds services and configuration.
 pub struct AggregatorRunner {
     dependencies: Arc<ServeCommandDependenciesContainer>,
+    signed_entity_type_availability: SignedEntityTypeAvailabilityTracker,
     logger: Logger,
 }
 
@@ -158,6 +171,7 @@ impl AggregatorRunner {
         let logger = dependencies.root_logger.new_with_component_name::<Self>();
         Self {
             dependencies,
+            signed_entity_type_availability: SignedEntityTypeAvailabilityTracker::new(),
             logger,
         }
     }
@@ -505,6 +519,31 @@ impl AggregatorRunnerTrait for AggregatorRunner {
         Ok(exists_newer_open_message || is_expired_open_message)
     }
 
+    async fn record_available_signed_entity_types(&self, time_point: &TimePoint) -> StdResult<()> {
+        debug!(self.logger, ">> record_available_signed_entity_types"; "time_point" => #?time_point);
+        // Not filtered by the signed entity type lock of the aggregator: the signers can sign a
+        // signed entity type while it is locked on the aggregator
+        let available_signed_entity_types = self
+            .dependencies
+            .epoch_service
+            .read()
+            .await
+            .signed_entity_config()?
+            .list_allowed_signed_entity_types(time_point)?;
+        self.signed_entity_type_availability
+            .record_available(available_signed_entity_types, Utc::now());
+
+        Ok(())
+    }
+
+    fn get_signing_window_start(&self, open_message: &OpenMessage) -> DateTime<Utc> {
+        self.signed_entity_type_availability
+            .first_seen_at(&open_message.signed_entity_type)
+            .map_or(open_message.created_at, |first_seen_at| {
+                first_seen_at.min(open_message.created_at)
+            })
+    }
+
     fn increment_runtime_cycle_success_since_startup_counter(&self) {
         self.dependencies
             .metrics_service
@@ -538,7 +577,7 @@ impl AggregatorRunnerTrait for AggregatorRunner {
 #[cfg(test)]
 pub mod tests {
     use async_trait::async_trait;
-    use chrono::{DateTime, Utc};
+    use chrono::{DateTime, TimeDelta, Utc};
     use mockall::mock;
     use mockall::predicate::eq;
     use std::path::PathBuf;
@@ -1330,5 +1369,106 @@ pub mod tests {
             )
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn record_available_signed_entity_types_include_locked_entities() {
+        let signed_entity_type_lock = Arc::new(SignedEntityTypeLock::default());
+        let signed_entity_config = SignedEntityConfig {
+            allowed_discriminants: SignedEntityTypeDiscriminants::all(),
+            ..SignedEntityConfig::dummy()
+        };
+        let runner = {
+            let mut dependencies = initialize_dependencies!().await;
+            dependencies.signed_entity_type_lock = signed_entity_type_lock.clone();
+            let epoch_service = FakeEpochServiceBuilder {
+                signed_entity_config: signed_entity_config.clone(),
+                ..FakeEpochServiceBuilder::dummy(Epoch(32))
+            }
+            .build();
+            dependencies.epoch_service = Arc::new(RwLock::new(epoch_service));
+
+            AggregatorRunner::new(Arc::new(dependencies))
+        };
+        let _lock_guard =
+            signed_entity_type_lock.lock(SignedEntityTypeDiscriminants::CardanoTransactions);
+        let time_point = TimePoint::dummy();
+
+        runner
+            .record_available_signed_entity_types(&time_point)
+            .await
+            .unwrap();
+
+        let available_signed_entity_types = signed_entity_config
+            .list_allowed_signed_entity_types(&time_point)
+            .unwrap();
+        assert!(
+            available_signed_entity_types.iter().any(|signed_entity_type| {
+                SignedEntityTypeDiscriminants::from(signed_entity_type)
+                    == SignedEntityTypeDiscriminants::CardanoTransactions
+            })
+        );
+        for signed_entity_type in available_signed_entity_types {
+            assert!(
+                runner
+                    .signed_entity_type_availability
+                    .first_seen_at(&signed_entity_type)
+                    .is_some(),
+                "{signed_entity_type} should have been recorded"
+            );
+        }
+    }
+
+    fn open_message_created_at(created_at: DateTime<Utc>) -> OpenMessage {
+        OpenMessage {
+            signed_entity_type: SignedEntityType::MithrilStakeDistribution(Epoch(5)),
+            created_at,
+            ..OpenMessage::dummy()
+        }
+    }
+
+    #[tokio::test]
+    async fn get_signing_window_start_is_the_open_message_creation_time_when_its_signed_entity_type_was_not_recorded()
+     {
+        let runner = AggregatorRunner::new(Arc::new(initialize_dependencies!().await));
+        let open_message = open_message_created_at(Utc::now());
+
+        assert_eq!(
+            open_message.created_at,
+            runner.get_signing_window_start(&open_message)
+        );
+    }
+
+    #[tokio::test]
+    async fn get_signing_window_start_is_the_first_seen_time_when_earlier_than_the_open_message_creation()
+     {
+        let runner = AggregatorRunner::new(Arc::new(initialize_dependencies!().await));
+        let open_message = open_message_created_at(Utc::now());
+        let first_seen_at = open_message.created_at - TimeDelta::seconds(60);
+        runner
+            .signed_entity_type_availability
+            .record_available(vec![open_message.signed_entity_type.clone()], first_seen_at);
+
+        assert_eq!(
+            first_seen_at,
+            runner.get_signing_window_start(&open_message)
+        );
+    }
+
+    #[tokio::test]
+    async fn get_signing_window_start_is_the_open_message_creation_time_when_earlier_than_the_first_seen_time()
+     {
+        // e.g. after a restart of the aggregator, the open message was created before the restart
+        let runner = AggregatorRunner::new(Arc::new(initialize_dependencies!().await));
+        let open_message = open_message_created_at(Utc::now());
+        runner.signed_entity_type_availability.record_available(
+            vec![open_message.signed_entity_type.clone()],
+            open_message.created_at + TimeDelta::seconds(60),
+        );
+
+        assert_eq!(
+            open_message.created_at,
+            runner.get_signing_window_start(&open_message)
+        );
     }
 }
