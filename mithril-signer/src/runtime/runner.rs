@@ -269,9 +269,11 @@ impl Runner for SignerRunner {
         let stake_distribution = self
             .services
             .chain_observer
-            .get_current_stake_distribution()
+            .get_stake_distribution_for_epoch(epoch)
             .await?
-            .ok_or_else(|| RunnerError::NoValueError("current_stake_distribution".to_string()))?;
+            .ok_or_else(|| {
+                RunnerError::NoValueError(format!("stake distribution for epoch {epoch}"))
+            })?;
         self.services
             .stake_store
             .save_stakes(epoch.offset_to_recording_epoch(), stake_distribution)
@@ -649,6 +651,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn skips_recording_stake_when_the_ledger_epoch_has_changed() {
+        let services = init_services().await;
+        let stake_store = services.stake_store.clone();
+        let epoch = services.chain_observer.get_current_epoch().await.unwrap().unwrap() - 1;
+        let runner = init_runner(Some(services), None).await;
+
+        assert!(runner.update_stake_distribution(epoch).await.is_err());
+        assert!(
+            stake_store
+                .get_stakes(epoch.offset_to_recording_epoch())
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
     async fn test_register_signer_to_aggregator() {
         let mut services = init_services().await;
         let fixture = MithrilFixtureBuilder::default().with_signers(5).build();
@@ -659,7 +678,7 @@ mod tests {
 
         let stakes = services
             .chain_observer
-            .get_current_stake_distribution()
+            .get_stake_distribution_for_epoch(current_epoch)
             .await
             .unwrap()
             .unwrap();

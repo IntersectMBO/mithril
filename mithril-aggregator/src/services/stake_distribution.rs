@@ -96,8 +96,10 @@ pub trait StakeDistributionService: Sync + Send {
     ) -> Result<StakeDistribution, Box<StakePoolDistributionServiceError>>;
 
     /// This launches the stake distribution computation if not already started.
-    async fn update_stake_distribution(&self)
-    -> Result<(), Box<StakePoolDistributionServiceError>>;
+    async fn update_stake_distribution(
+        &self,
+        epoch: Epoch,
+    ) -> Result<(), Box<StakePoolDistributionServiceError>>;
 }
 
 /// Token to manage stake distribution update
@@ -187,34 +189,30 @@ impl StakeDistributionService for MithrilStakeDistributionService {
 
     async fn update_stake_distribution(
         &self,
+        epoch: Epoch,
     ) -> Result<(), Box<StakePoolDistributionServiceError>> {
-        let current_epoch = self
-            .chain_observer
-            .get_current_epoch()
-            .await
-            .map_err(|e| StakePoolDistributionServiceError::technical_subsystem(e.into()))?
-            .expect("Chain observer get_current_epoch should never return None.")
-            .offset_to_recording_epoch();
-
-        match self.get_stake_distribution(current_epoch).await {
+        let recording_epoch = epoch.offset_to_recording_epoch();
+        match self.get_stake_distribution(recording_epoch).await {
             Ok(_) => return Ok(()),
             Err(e) if matches!(*e, StakePoolDistributionServiceError::Unavailable(_)) => (),
             Err(e) => return Err(e),
         };
         let _mutex = self
             .update_token
-            .update(current_epoch)
+            .update(recording_epoch)
             .map_err(StakePoolDistributionServiceError::technical_subsystem)?;
         let stake_distribution = self
             .chain_observer
-            .get_current_stake_distribution()
+            .get_stake_distribution_for_epoch(epoch)
             .await
             .map_err(|e| StakePoolDistributionServiceError::technical_subsystem(e.into()))?
-            .expect("ChainObserver get_current_stake_distribution should never return None.");
+            .ok_or(StakePoolDistributionServiceError::Unavailable(
+                recording_epoch,
+            ))?;
 
         let _ = self
             .stake_store
-            .save_stakes(current_epoch, stake_distribution)
+            .save_stakes(recording_epoch, stake_distribution)
             .await
             .map_err(StakePoolDistributionServiceError::technical_subsystem)?;
 
@@ -314,36 +312,42 @@ mod tests {
         let returned_stake_distribution = expected_stake_distribution.clone();
         let mut chain_observer = MockChainObserver::new();
         chain_observer
-            .expect_get_current_epoch()
-            .returning(|| Ok(Some(Epoch(3))));
-        chain_observer
-            .expect_get_current_stake_distribution()
-            .return_once(|| Ok(Some(returned_stake_distribution)));
+            .expect_get_stake_distribution_for_epoch()
+            .with(mockall::predicate::eq(Epoch(3)))
+            .return_once(|_| Ok(Some(returned_stake_distribution)));
         let service = get_service(chain_observer).await;
-        service.update_stake_distribution().await.unwrap();
+        service.update_stake_distribution(Epoch(3)).await.unwrap();
         let sd = service.get_stake_distribution(Epoch(4)).await.unwrap();
 
         assert_eq!(expected_stake_distribution, sd);
     }
 
     #[tokio::test]
-    async fn update_stake_distribution_already() {
+    async fn skips_recording_stake_when_the_ledger_epoch_has_changed() {
         let mut chain_observer = MockChainObserver::new();
         chain_observer
-            .expect_get_current_epoch()
-            .returning(|| Ok(Some(Epoch(2))))
-            .times(1);
+            .expect_get_stake_distribution_for_epoch()
+            .with(mockall::predicate::eq(Epoch(3)))
+            .return_once(|_| Ok(None));
         let service = get_service(chain_observer).await;
-        service.update_stake_distribution().await.unwrap();
+
+        let result = service.update_stake_distribution(Epoch(3)).await.unwrap_err();
+        assert!(matches!(
+            *result,
+            StakePoolDistributionServiceError::Unavailable(Epoch(4))
+        ));
+        assert!(service.stake_store.get_stakes(Epoch(4)).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn update_stake_distribution_already() {
+        let service = get_service(MockChainObserver::new()).await;
+        service.update_stake_distribution(Epoch(2)).await.unwrap();
     }
 
     #[tokio::test]
     async fn get_not_ready_yet() {
-        let mut chain_observer = MockChainObserver::new();
-        chain_observer
-            .expect_get_current_epoch()
-            .returning(|| Ok(Some(Epoch(3))));
-        let service = get_service(chain_observer).await;
+        let service = get_service(MockChainObserver::new()).await;
         let _mutex = service.update_token.update(Epoch(4)).unwrap();
         let result = service.get_stake_distribution(Epoch(4)).await.unwrap_err();
 
@@ -355,11 +359,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_not_ready_but_unavailable() {
-        let mut chain_observer = MockChainObserver::new();
-        chain_observer
-            .expect_get_current_epoch()
-            .returning(|| Ok(Some(Epoch(3))));
-        let service = get_service(chain_observer).await;
+        let service = get_service(MockChainObserver::new()).await;
         let _mutex = service.update_token.update(Epoch(4)).unwrap();
         let result = service.get_stake_distribution(Epoch(0)).await.unwrap_err();
 
@@ -371,13 +371,9 @@ mod tests {
 
     #[tokio::test]
     async fn update_but_busy() {
-        let mut chain_observer = MockChainObserver::new();
-        chain_observer
-            .expect_get_current_epoch()
-            .returning(|| Ok(Some(Epoch(3))));
-        let service = get_service(chain_observer).await;
+        let service = get_service(MockChainObserver::new()).await;
         let _mutex = service.update_token.update(Epoch(4)).unwrap();
-        let result = service.update_stake_distribution().await.unwrap_err();
+        let result = service.update_stake_distribution(Epoch(3)).await.unwrap_err();
 
         assert!(matches!(
             *result,

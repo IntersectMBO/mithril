@@ -260,7 +260,7 @@ impl AggregatorRunnerTrait for AggregatorRunner {
         debug!(self.logger,">> update_stake_distribution"; "time_point" => #?new_time_point);
         self.dependencies
             .stake_distribution_service
-            .update_stake_distribution()
+            .update_stake_distribution(new_time_point.epoch)
             .await
             .with_context(|| format!("AggregatorRunner could not update stake distribution for time_point: '{new_time_point}'"))
     }

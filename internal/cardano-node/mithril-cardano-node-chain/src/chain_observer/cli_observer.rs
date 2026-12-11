@@ -21,6 +21,7 @@ const CARDANO_ERA: &str = "latest";
 
 /// `CliRunner` trait defines the asynchronous methods
 /// for interaction with the Cardano CLI.
+#[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub trait CliRunner {
     /// Launches a UTxO.
@@ -530,13 +531,23 @@ impl ChainObserver for CardanoCliChainObserver {
     }
 
     // TODO: This function implements a fallback mechanism to compute the stake distribution: new/optimized computation when available, legacy computation otherwise
-    async fn get_current_stake_distribution(
+    async fn get_stake_distribution_for_epoch(
         &self,
+        epoch: Epoch,
     ) -> Result<Option<StakeDistribution>, ChainObserverError> {
-        match self.get_current_stake_distribution_optimized().await {
-            Ok(stake_distribution_maybe) => Ok(stake_distribution_maybe),
-            Err(_) => self.get_current_stake_distribution_legacy().await,
+        // CLI commands have independent ledger views. Check the epoch around the entire
+        // snapshot query, including the per-pool queries on older nodes.
+        if self.get_current_epoch().await? != Some(epoch) {
+            return Ok(None);
         }
+        let distribution = match self.get_current_stake_distribution_optimized().await {
+            Ok(distribution) => distribution,
+            Err(_) => self.get_current_stake_distribution_legacy().await?,
+        };
+        if self.get_current_epoch().await? != Some(epoch) {
+            return Ok(None);
+        }
+        Ok(distribution)
     }
 
     async fn get_current_kes_period(&self) -> Result<Option<KesPeriod>, ChainObserverError> {
@@ -761,6 +772,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discards_stake_if_the_epoch_changes_during_the_cli_query() {
+        let mut runner = MockCliRunner::new();
+        let mut sequence = mockall::Sequence::new();
+        runner
+            .expect_launch_epoch()
+            .once()
+            .in_sequence(&mut sequence)
+            .returning(|| Ok(r#"{"epoch":120}"#.into()));
+        runner
+            .expect_launch_stake_snapshot_all_pools()
+            .once()
+            .in_sequence(&mut sequence)
+            .returning(|| Ok(r#"{"pools":{}}"#.into()));
+        runner
+            .expect_launch_epoch()
+            .once()
+            .in_sequence(&mut sequence)
+            .returning(|| Ok(r#"{"epoch":121}"#.into()));
+        let observer = CardanoCliChainObserver::new(Box::new(runner));
+
+        assert_eq!(
+            None,
+            observer.get_stake_distribution_for_epoch(Epoch(120)).await.unwrap()
+        );
+    }
+
+    #[tokio::test]
     async fn test_get_current_stake_distribution() {
         let observer = CardanoCliChainObserver::new(Box::new(TestCliRunner::legacy()));
         let expected_stake_distribution = observer
@@ -768,8 +806,11 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let computed_stake_distribution =
-            observer.get_current_stake_distribution().await.unwrap().unwrap();
+        let computed_stake_distribution = observer
+            .get_stake_distribution_for_epoch(test_expected::launch_epoch::EPOCH)
+            .await
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
             BTreeMap::from_iter(
@@ -793,8 +834,11 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let computed_stake_distribution =
-            observer.get_current_stake_distribution().await.unwrap().unwrap();
+        let computed_stake_distribution = observer
+            .get_stake_distribution_for_epoch(test_expected::launch_epoch::EPOCH)
+            .await
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
             BTreeMap::from_iter(
