@@ -59,13 +59,14 @@ pub trait EffectHandler: Send + Sync {
 /// Performs the user interactions requested by the state machine effects
 #[async_trait]
 pub trait UserInterface: Send + Sync {
-    /// Tell the user a message, ie: why the discovery failed, or the reason of its display
-    /// failure
-    async fn notify(&self, message: String) -> Result<(), String>;
-
-    /// Let the user review the store, returns the confirmed store or the user abort,
-    /// or the reason of the review failure
-    async fn review(&self, store: Store, errors: Vec<FieldError>) -> Result<ReviewOutcome, String>;
+    /// Let the user review the store, telling them the notice first if any (ie: why the discovery
+    /// failed), returns the confirmed store or the user abort, or the reason of the review failure
+    async fn review(
+        &self,
+        store: Store,
+        errors: Vec<FieldError>,
+        notice: Option<String>,
+    ) -> Result<ReviewOutcome, String>;
 
     /// Show the result of the setup until the user closes it, or the reason of the result display
     /// failure
@@ -102,9 +103,12 @@ async fn execute(
 ) -> Event {
     match effect {
         Effect::Discover => Event::Discovered(handler.discover().await),
-        Effect::Notify(message) => Event::Notified(user_interface.notify(message).await),
         Effect::Guess(store) => Event::Guessed(handler.guess(store).await),
-        Effect::Review { store, errors } => match user_interface.review(store, errors).await {
+        Effect::Review {
+            store,
+            errors,
+            notice,
+        } => match user_interface.review(store, errors, notice).await {
             Ok(ReviewOutcome::Confirmed(store)) => Event::Reviewed(Ok(store)),
             Ok(ReviewOutcome::Edited(store)) => Event::Edited(store),
             Ok(ReviewOutcome::Aborted) => Event::Aborted,
@@ -165,27 +169,25 @@ mod tests {
     }
 
     struct FakeUserInterface {
-        notify_failure: Option<String>,
-        received_notifications: Mutex<Vec<String>>,
         review_aborts: bool,
         review_failure: Option<String>,
         /// Value edited by the user in each review, in order, interrupting the review
         review_edits: Mutex<VecDeque<(&'static str, &'static str)>>,
         received_review_stores: Mutex<Vec<Store>>,
         received_review_errors: Mutex<Vec<Vec<FieldError>>>,
+        received_review_notices: Mutex<Vec<Option<String>>>,
         show_result_failure: Option<String>,
     }
 
     impl FakeUserInterface {
         fn succeeding() -> Self {
             Self {
-                notify_failure: None,
-                received_notifications: Mutex::new(vec![]),
                 review_aborts: false,
                 review_failure: None,
                 review_edits: Mutex::new(VecDeque::new()),
                 received_review_stores: Mutex::new(vec![]),
                 received_review_errors: Mutex::new(vec![]),
+                received_review_notices: Mutex::new(vec![]),
                 show_result_failure: None,
             }
         }
@@ -193,21 +195,15 @@ mod tests {
 
     #[async_trait]
     impl UserInterface for FakeUserInterface {
-        async fn notify(&self, message: String) -> Result<(), String> {
-            self.received_notifications.lock().unwrap().push(message);
-            match &self.notify_failure {
-                Some(reason) => Err(reason.clone()),
-                None => Ok(()),
-            }
-        }
-
         async fn review(
             &self,
             mut store: Store,
             errors: Vec<FieldError>,
+            notice: Option<String>,
         ) -> Result<ReviewOutcome, String> {
             self.received_review_stores.lock().unwrap().push(store.clone());
             self.received_review_errors.lock().unwrap().push(errors);
+            self.received_review_notices.lock().unwrap().push(notice);
             if let Some((key, value)) = self.review_edits.lock().unwrap().pop_front() {
                 store.set(key, value, Origin::User);
                 return Ok(ReviewOutcome::Edited(store));
@@ -273,7 +269,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_notifies_the_discovery_failure_then_reviews_empty_values() {
+    async fn run_reviews_empty_values_with_the_discovery_failure_as_notice() {
         let handler = FakeHandler {
             discover_result: Err("no cardano node".to_string()),
             ..FakeHandler::succeeding()
@@ -284,29 +280,46 @@ mod tests {
 
         assert_eq!(Ok(RunOutcome::Completed), result);
         assert_eq!(
-            vec!["no cardano node".to_string()],
-            *user_interface.received_notifications.lock().unwrap()
-        );
-        assert_eq!(
             vec![Store::default()],
             *user_interface.received_review_stores.lock().unwrap()
+        );
+        assert_eq!(
+            vec![Some("no cardano node".to_string())],
+            *user_interface.received_review_notices.lock().unwrap()
         );
     }
 
     #[tokio::test]
-    async fn run_returns_failure_reason_when_the_notification_fails() {
+    async fn run_tells_the_discovery_failure_notice_only_in_the_first_review() {
         let handler = FakeHandler {
             discover_result: Err("no cardano node".to_string()),
             ..FakeHandler::succeeding()
         };
         let user_interface = FakeUserInterface {
-            notify_failure: Some("no terminal".to_string()),
+            review_edits: Mutex::new(VecDeque::from([("network", "preprod")])),
             ..FakeUserInterface::succeeding()
         };
 
         let result = run(&handler, &user_interface).await;
 
-        assert_eq!(Err("no terminal".to_string()), result);
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        assert_eq!(
+            vec![Some("no cardano node".to_string()), None],
+            *user_interface.received_review_notices.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_reviews_without_notice_when_the_discovery_succeeds() {
+        let user_interface = FakeUserInterface::succeeding();
+
+        let result = run(&FakeHandler::succeeding(), &user_interface).await;
+
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        assert_eq!(
+            vec![None],
+            *user_interface.received_review_notices.lock().unwrap()
+        );
     }
 
     #[tokio::test]
