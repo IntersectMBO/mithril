@@ -366,25 +366,28 @@ impl ReviewModel {
 
     /// Set (or unset if empty) the value of the selected row and re-check it, returns whether the
     /// value changed
+    ///
+    /// An unchanged value keeps its origin: saving without editing does not make it a user value.
     fn save_selected_value(&mut self, value: &str) -> bool {
         let Some(spec) = self.specs.get(self.selected) else {
             return false;
         };
-        let previous_value = self.store.get(spec.key).map(|entry| entry.value.clone());
+        let new_value = (!value.is_empty()).then_some(value);
+        let changed = self.store.get(spec.key).map(|entry| entry.value.as_str()) != new_value;
 
-        if value.is_empty() {
-            self.store.unset(spec.key);
-        } else {
-            self.store.set(spec.key, value, Origin::User);
+        if changed {
+            match new_value {
+                Some(value) => self.store.set(spec.key, value, Origin::User),
+                None => self.store.unset(spec.key),
+            }
         }
 
         self.errors.retain(|error| error.key != spec.key);
-        let value = self.store.get(spec.key).map(|entry| entry.value.as_str());
-        if let Err(errors) = spec.check(value) {
+        if let Err(errors) = spec.check(new_value) {
             self.errors.extend(errors);
         }
 
-        previous_value.as_deref() != value
+        changed
     }
 
     /// Rows of the table, one per spec in specs order
@@ -980,6 +983,28 @@ mod tests {
             let row = port_row(&model);
             assert_eq!(Some("30001".to_string()), row.value);
             assert_eq!(Some(Origin::User), row.origin);
+        }
+
+        #[test]
+        fn save_an_unchanged_buffer_keeps_the_origin_of_the_value() {
+            let mut model = editing_port("3000");
+
+            model.update(Action::Save);
+
+            let row = port_row(&model);
+            assert_eq!(Some("3000".to_string()), row.value);
+            assert_eq!(Some(Origin::Discovered), row.origin);
+        }
+
+        #[test]
+        fn save_a_buffer_edited_back_to_its_value_keeps_the_origin_of_the_value() {
+            let mut model = editing_port("3000");
+            model.update(Action::Input('1'));
+            model.update(Action::Backspace);
+
+            model.update(Action::Save);
+
+            assert_eq!(Some(Origin::Discovered), port_row(&model).origin);
         }
 
         #[test]
