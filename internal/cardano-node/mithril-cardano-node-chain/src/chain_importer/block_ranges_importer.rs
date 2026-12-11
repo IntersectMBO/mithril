@@ -27,6 +27,12 @@ impl BlockRangeImporter {
         }
     }
 
+    /// Complete both sets of range roots from their respective last stored ranges.
+    pub async fn run_all(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
+        self.run(up_to_beacon).await?;
+        self.run_legacy(up_to_beacon).await
+    }
+
     /// Compute and store Merkle roots for all missing block ranges whose end block is at or below
     /// the given block number.
     ///

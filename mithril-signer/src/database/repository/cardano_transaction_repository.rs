@@ -177,18 +177,76 @@ impl<S: MKTreeStorer> BlockRangeRootRetriever<S> for SignerCardanoChainDataRepos
 
 #[cfg(test)]
 mod tests {
-    use mithril_cardano_node_chain::chain_importer::{CardanoChainDataImporter, ChainDataImporter};
+    use mithril_cardano_node_chain::chain_importer::{
+        CardanoChainDataImporter, ChainDataImporter, ChainDataImporterByChunk,
+    };
     use mithril_cardano_node_chain::entities::ScannedBlock;
     use mithril_cardano_node_chain::test::double::DumbBlockScanner;
+    use mithril_common::crypto_helper::MKTreeStoreInMemory;
+    use mithril_common::signable_builder::{CardanoTransactionsSignableBuilder, SignableBuilder};
     use mithril_common::temp_dir_create;
 
     use crate::database::test_helper::cardano_tx_db_connection_builder;
+    use crate::services::SignerChainDataImporter;
     use crate::test::TestLogger;
 
     use super::*;
 
     fn into_transactions(blocks: &[ScannedBlock]) -> Vec<CardanoTransaction> {
         blocks.iter().flat_map(|b| b.clone().into_transactions()).collect()
+    }
+
+    #[tokio::test]
+    async fn retry_after_raw_blocks_are_stored_recovers_the_v1_signing_message() {
+        let beacon = BlockNumber(30);
+        let blocks = [10, 20, 30].map(|height| {
+            ScannedBlock::new(
+                format!("block-{height}"),
+                BlockNumber(height),
+                SlotNumber(height),
+                vec![format!("tx-{height}")],
+            )
+        });
+        let pool = Arc::new(
+            cardano_tx_db_connection_builder(&temp_dir_create!().join("test.db"))
+                .build_pool(1)
+                .unwrap(),
+        );
+        let repository = Arc::new(SignerCardanoChainDataRepository::new(pool.clone()));
+        let importer = CardanoChainDataImporter::new(
+            Arc::new(DumbBlockScanner::new().forwards(vec![blocks.to_vec()])),
+            repository.clone(),
+            TestLogger::stdout(),
+        );
+        let chunk_importer = ChainDataImporterByChunk::new(
+            repository.clone(),
+            Arc::new(importer),
+            beacon,
+            TestLogger::stdout(),
+        );
+        let builder = CardanoTransactionsSignableBuilder::<MKTreeStoreInMemory>::new(
+            Arc::new(SignerChainDataImporter::new(Arc::new(chunk_importer))),
+            repository.clone(),
+        );
+        let uninterrupted = builder.compute_protocol_message(beacon).await.unwrap();
+
+        // Keep the raw blocks and the first range, as if import stopped before storing the second.
+        pool.connection()
+            .unwrap()
+            .execute(
+                "delete from block_range_root where start = 15;
+                 delete from block_range_root_legacy where start = 15;",
+            )
+            .unwrap();
+
+        assert_eq!(
+            uninterrupted,
+            builder.compute_protocol_message(beacon).await.unwrap()
+        );
+        assert_eq!(
+            Some(BlockRange::from_block_number(BlockNumber(15))),
+            repository.get_highest_block_range().await.unwrap(),
+        );
     }
 
     #[tokio::test]

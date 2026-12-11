@@ -54,14 +54,20 @@ impl ChainDataImporter for CardanoChainDataImporter {
             Handle::current().block_on(async move {
                 importer.blocks_transactions_importer.run(up_to_beacon).await?;
                 importer.transaction_store.optimize().await?;
-                importer.block_ranges_importer.run(up_to_beacon).await?;
-                importer.block_ranges_importer.run_legacy(up_to_beacon).await?;
+                importer.block_ranges_importer.run_all(up_to_beacon).await?;
                 importer.transaction_store.optimize().await?;
                 Ok(())
             })
         })
         .await
         .with_context(|| "ChainDataImporter - worker thread crashed")?
+    }
+
+    async fn import_block_range_roots(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
+        let importer = self.block_ranges_importer.clone();
+        task::spawn_blocking(move || Handle::current().block_on(importer.run_all(up_to_beacon)))
+            .await
+            .context("BlockRangeImporter - worker thread crashed")?
     }
 }
 
