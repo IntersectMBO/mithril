@@ -72,10 +72,10 @@ pub fn network_from_store(store: &Store) -> Option<CardanoNetwork> {
 /// Store with the network name and magic linked: the one set by the user gives the other, as an
 /// [Origin::Guessed] value
 ///
-/// A `private` name does not give a magic, so the magic is kept. A magic that is not a known
-/// network gives the `private` name. A store without a usable user value is kept: the review
-/// demotes the user value of the other key when one is changed, see
-/// [SIGNER_GUESS_KEYS].
+/// A `private` name does not give a magic: it unsets a magic of a known network, which would
+/// contradict it, and keeps a magic of a private network. A magic that is not a known network
+/// gives the `private` name. A store without a usable user value is kept: the review demotes the
+/// user value of the other key when one is changed, see [SIGNER_GUESS_KEYS].
 pub fn link_network(mut store: Store) -> Store {
     let user_value = |key| {
         store
@@ -84,24 +84,35 @@ pub fn link_network(mut store: Store) -> Store {
             .map(|entry| entry.value.trim().to_string())
     };
 
-    let linked = if let Some(magic) = user_value(NETWORK_MAGIC) {
-        magic.parse().ok().map(|magic| {
-            (
-                NETWORK,
-                CardanoNetwork::from_magic(magic).name().to_string(),
-            )
-        })
+    if let Some(magic) = user_value(NETWORK_MAGIC) {
+        if let Ok(magic) = magic.parse() {
+            let name = CardanoNetwork::from_magic(magic).name();
+            store.set(NETWORK, name, Origin::Guessed);
+        }
     } else if let Some(name) = user_value(NETWORK) {
-        CardanoNetwork::from_name(&name).map(|network| (NETWORK_MAGIC, network.magic().to_string()))
-    } else {
-        None
-    };
-
-    if let Some((key, value)) = linked {
-        store.set(key, &value, Origin::Guessed);
+        if let Some(network) = CardanoNetwork::from_name(&name) {
+            store.set(NETWORK_MAGIC, &network.magic().to_string(), Origin::Guessed);
+        } else if name.eq_ignore_ascii_case(CardanoNetwork::Private(0).name())
+            && !magic_is_private(&store)
+        {
+            store.unset(NETWORK_MAGIC);
+        }
     }
 
     store
+}
+
+/// Whether the network magic of the store is the one of a private network
+fn magic_is_private(store: &Store) -> bool {
+    store
+        .get(NETWORK_MAGIC)
+        .and_then(|magic| magic.value.trim().parse().ok())
+        .is_some_and(|magic| {
+            matches!(
+                CardanoNetwork::from_magic(magic),
+                CardanoNetwork::Private(_)
+            )
+        })
 }
 
 /// Store with the guessed values written as [Origin::Guessed] values
@@ -366,13 +377,33 @@ mod tests {
         }
 
         #[test]
-        fn keeps_the_magic_when_the_user_sets_a_private_network_name() {
+        fn unsets_the_magic_of_a_known_network_when_the_user_sets_a_private_network_name() {
+            for origin in [Origin::Discovered, Origin::Guessed, Origin::Default] {
+                let store =
+                    link(&[(NETWORK, "private", Origin::User), (NETWORK_MAGIC, "2", origin)]);
+
+                assert_eq!(None, store.get(NETWORK_MAGIC), "for {origin:?}");
+            }
+        }
+
+        #[test]
+        fn unsets_a_magic_that_is_not_a_number_when_the_user_sets_a_private_network_name() {
             let store = link(&[
-                (NETWORK, "private", Origin::User),
-                (NETWORK_MAGIC, "2", Origin::Discovered),
+                (NETWORK, "Private", Origin::User),
+                (NETWORK_MAGIC, "not a number", Origin::Discovered),
             ]);
 
-            assert_eq!(discovered("2"), store.get(NETWORK_MAGIC).cloned());
+            assert_eq!(None, store.get(NETWORK_MAGIC));
+        }
+
+        #[test]
+        fn keeps_the_magic_of_a_private_network_when_the_user_sets_a_private_network_name() {
+            let store = link(&[
+                (NETWORK, "private", Origin::User),
+                (NETWORK_MAGIC, "4", Origin::Discovered),
+            ]);
+
+            assert_eq!(discovered("4"), store.get(NETWORK_MAGIC).cloned());
         }
 
         #[test]
