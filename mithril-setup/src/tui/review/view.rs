@@ -13,6 +13,7 @@ use ratatui::widgets::{
 use crate::tui::review::columns::{COLUMN_SPACING, COLUMNS, HIGHLIGHT_SYMBOL, ValueColumn};
 use crate::tui::review::errors_popup::ErrorsPopup;
 use crate::tui::review::model::{Button, Mode, ReviewModel, Status};
+use crate::tui::review::notice_popup::NoticePopup;
 use crate::tui::widgets::{ButtonWidget, WrappedText};
 
 const NAVIGATING_HELP: &[&str] = &[
@@ -26,6 +27,7 @@ const EDITING_HELP: &[&str] = &["Enter save", "Esc cancel", "Ctrl+C abort"];
 const BUTTONS_HELP: &[&str] = &["←/→ choose", "↑ back to the table", "Enter press", "Ctrl+C abort"];
 const ERRORS_POPUP_HELP: &[&str] =
     &["↑/↓ choose", "Enter go to the field", "Esc close", "Ctrl+C abort"];
+const NOTICE_POPUP_HELP: &[&str] = &["Enter/Esc close", "Ctrl+C abort"];
 
 const ABORT_DESCRIPTION: &str = "Quit the setup without saving the values";
 const CONTINUE_DESCRIPTION: &str = "Check the values and go to the next step";
@@ -76,6 +78,9 @@ pub fn render(model: &ReviewModel, frame: &mut Frame) {
         };
         frame.render_widget(popup, table_area);
     }
+    if let Mode::NoticePopup { message } = model.mode() {
+        frame.render_widget(NoticePopup { message }, table_area);
+    }
 }
 
 /// Lines of the footer in the given width: the description and the errors of the described row,
@@ -90,7 +95,7 @@ fn footer_lines(model: &ReviewModel, width: usize) -> Vec<Line<'static>> {
         Mode::ErrorsPopup { selected } => {
             rows_in_error.get(*selected).and_then(|index| model_rows.get(*index))
         }
-        Mode::OnButton(_) => None,
+        Mode::OnButton(_) | Mode::NoticePopup { .. } => None,
     };
     let (description, errors) = match (model.mode(), described_row) {
         (Mode::OnButton(Button::Abort), _) => (ABORT_DESCRIPTION, String::new()),
@@ -110,6 +115,7 @@ fn footer_lines(model: &ReviewModel, width: usize) -> Vec<Line<'static>> {
         Mode::Editing { .. } => EDITING_HELP,
         Mode::OnButton(_) => BUTTONS_HELP,
         Mode::ErrorsPopup { .. } => ERRORS_POPUP_HELP,
+        Mode::NoticePopup { .. } => NOTICE_POPUP_HELP,
     };
 
     // An empty errors text still takes a line, so the help lines don't move between rows
@@ -167,9 +173,10 @@ fn render_table(model: &ReviewModel, frame: &mut Frame, area: Rect) {
         // While editing the row is bold, so the reversed cursor stands out
         .row_highlight_style(match model.mode() {
             Mode::Editing { .. } => Style::new().bold(),
-            Mode::Navigating | Mode::OnButton(_) | Mode::ErrorsPopup { .. } => {
-                Style::new().reversed()
-            }
+            Mode::Navigating
+            | Mode::OnButton(_)
+            | Mode::ErrorsPopup { .. }
+            | Mode::NoticePopup { .. } => Style::new().reversed(),
         })
         .highlight_symbol(HIGHLIGHT_SYMBOL)
         // Keep the space of the highlight symbol when no row is selected, so the columns don't move
@@ -178,7 +185,7 @@ fn render_table(model: &ReviewModel, frame: &mut Frame, area: Rect) {
     // No row is selected while a button or the popup has the focus, so only one element is
     // highlighted
     let selected_row = match model.mode() {
-        Mode::OnButton(_) | Mode::ErrorsPopup { .. } => None,
+        Mode::OnButton(_) | Mode::ErrorsPopup { .. } | Mode::NoticePopup { .. } => None,
         Mode::Navigating | Mode::Editing { .. } => Some(model.selected()),
     };
     let mut table_state = TableState::default().with_selected(selected_row);
@@ -217,7 +224,10 @@ fn render_scrollbar(frame: &mut Frame, table_area: Rect, rows_count: usize, offs
 fn render_buttons(model: &ReviewModel, frame: &mut Frame, area: Rect) {
     let focused_button = match model.mode() {
         Mode::OnButton(button) => Some(*button),
-        Mode::Navigating | Mode::Editing { .. } | Mode::ErrorsPopup { .. } => None,
+        Mode::Navigating
+        | Mode::Editing { .. }
+        | Mode::ErrorsPopup { .. }
+        | Mode::NoticePopup { .. } => None,
     };
     let abort_button = ButtonWidget {
         label: "Abort",
@@ -266,6 +276,7 @@ mod tests {
                 description: "Path of the node socket",
                 presence: Presence::Required,
                 rules: vec![],
+                default: None,
             },
             FieldSpec {
                 key: "network",
@@ -273,6 +284,7 @@ mod tests {
                 description: "Name of the network",
                 presence: Presence::Required,
                 rules: vec![],
+                default: None,
             },
         ];
         let mut store = Store::default();
@@ -399,6 +411,7 @@ mod tests {
             description: "Name of the network",
             presence: Presence::Optional,
             rules: vec![],
+            default: None,
         }];
         let errors = vec![
             FieldError::new("network", "first"),
@@ -419,6 +432,7 @@ mod tests {
             description: "Magic number of the network",
             presence: Presence::Optional,
             rules: vec![],
+            default: None,
         }];
         let model = ReviewModel::new(specs, Store::default(), vec![]);
 
@@ -568,6 +582,37 @@ mod tests {
             assert!(is_reversed(&buffer, "/ipc/", 0), "{text}");
             assert!(text.contains("xx Discovered"), "{text}");
             assert!(!text.contains("node.socket"), "{text}");
+        }
+    }
+
+    mod notice_popup {
+        use super::*;
+
+        fn model_with_notice() -> ReviewModel {
+            model().with_notice("No running Cardano node found")
+        }
+
+        #[test]
+        fn popup_shows_the_warning_and_how_to_go_on() {
+            let text = rendered_text(&model_with_notice());
+
+            for expected in [" Warning ", "No running Cardano node found", "could not be detected"]
+            {
+                assert!(
+                    text.contains(expected),
+                    "'{expected}' not found in:\n{text}"
+                );
+            }
+        }
+
+        #[test]
+        fn footer_shows_the_popup_keys_help() {
+            let footer = rendered_footer(&model_with_notice());
+
+            assert!(
+                footer.contains(&one_line(NOTICE_POPUP_HELP)),
+                "help not found in:\n{footer}"
+            );
         }
     }
 

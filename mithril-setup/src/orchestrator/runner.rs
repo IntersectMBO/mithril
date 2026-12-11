@@ -12,6 +12,10 @@ pub enum ReviewOutcome {
     /// The user confirmed the reviewed store
     Confirmed(Store),
 
+    /// The user changed a value that other values are guessed from, the review is interrupted
+    /// so that they are guessed again
+    Edited(Store),
+
     /// The user aborted the flow
     Aborted,
 }
@@ -55,9 +59,14 @@ pub trait EffectHandler: Send + Sync {
 /// Performs the user interactions requested by the state machine effects
 #[async_trait]
 pub trait UserInterface: Send + Sync {
-    /// Let the user review the store, returns the confirmed store or the user abort,
-    /// or the reason of the review failure
-    async fn review(&self, store: Store, errors: Vec<FieldError>) -> Result<ReviewOutcome, String>;
+    /// Let the user review the store, telling them the notice first if any (ie: why the discovery
+    /// failed), returns the confirmed store or the user abort, or the reason of the review failure
+    async fn review(
+        &self,
+        store: Store,
+        errors: Vec<FieldError>,
+        notice: Option<String>,
+    ) -> Result<ReviewOutcome, String>;
 
     /// Show the result of the setup until the user closes it, or the reason of the result display
     /// failure
@@ -95,8 +104,13 @@ async fn execute(
     match effect {
         Effect::Discover => Event::Discovered(handler.discover().await),
         Effect::Guess(store) => Event::Guessed(handler.guess(store).await),
-        Effect::Review { store, errors } => match user_interface.review(store, errors).await {
+        Effect::Review {
+            store,
+            errors,
+            notice,
+        } => match user_interface.review(store, errors, notice).await {
             Ok(ReviewOutcome::Confirmed(store)) => Event::Reviewed(Ok(store)),
+            Ok(ReviewOutcome::Edited(store)) => Event::Edited(store),
             Ok(ReviewOutcome::Aborted) => Event::Aborted,
             Err(reason) => Event::Reviewed(Err(reason)),
         },
@@ -111,11 +125,14 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
+    use crate::store::Origin;
+
     use super::*;
 
     struct FakeHandler {
         discover_result: Result<Store, String>,
         validate_results: Mutex<VecDeque<Result<(), Vec<FieldError>>>>,
+        export_result: Result<(), String>,
     }
 
     impl FakeHandler {
@@ -123,6 +140,7 @@ mod tests {
             Self {
                 discover_result: Ok(Store::default()),
                 validate_results: Mutex::new(VecDeque::new()),
+                export_result: Ok(()),
             }
         }
     }
@@ -133,7 +151,11 @@ mod tests {
             self.discover_result.clone()
         }
 
-        async fn guess(&self, store: Store) -> Result<Store, String> {
+        /// Guess a value following the `network` value, if any
+        async fn guess(&self, mut store: Store) -> Result<Store, String> {
+            if let Some(network) = store.get("network").map(|entry| entry.value.clone()) {
+                store.set("guessed", &format!("for {network}"), Origin::Guessed);
+            }
             Ok(store)
         }
 
@@ -142,14 +164,18 @@ mod tests {
         }
 
         async fn export_to_artifact(&self, _store: Store) -> Result<(), String> {
-            Ok(())
+            self.export_result.clone()
         }
     }
 
     struct FakeUserInterface {
         review_aborts: bool,
         review_failure: Option<String>,
+        /// Value edited by the user in each review, in order, interrupting the review
+        review_edits: Mutex<VecDeque<(&'static str, &'static str)>>,
+        received_review_stores: Mutex<Vec<Store>>,
         received_review_errors: Mutex<Vec<Vec<FieldError>>>,
+        received_review_notices: Mutex<Vec<Option<String>>>,
         show_result_failure: Option<String>,
     }
 
@@ -158,7 +184,10 @@ mod tests {
             Self {
                 review_aborts: false,
                 review_failure: None,
+                review_edits: Mutex::new(VecDeque::new()),
+                received_review_stores: Mutex::new(vec![]),
                 received_review_errors: Mutex::new(vec![]),
+                received_review_notices: Mutex::new(vec![]),
                 show_result_failure: None,
             }
         }
@@ -168,10 +197,17 @@ mod tests {
     impl UserInterface for FakeUserInterface {
         async fn review(
             &self,
-            store: Store,
+            mut store: Store,
             errors: Vec<FieldError>,
+            notice: Option<String>,
         ) -> Result<ReviewOutcome, String> {
+            self.received_review_stores.lock().unwrap().push(store.clone());
             self.received_review_errors.lock().unwrap().push(errors);
+            self.received_review_notices.lock().unwrap().push(notice);
+            if let Some((key, value)) = self.review_edits.lock().unwrap().pop_front() {
+                store.set(key, value, Origin::User);
+                return Ok(ReviewOutcome::Edited(store));
+            }
             if let Some(reason) = &self.review_failure {
                 Err(reason.clone())
             } else if self.review_aborts {
@@ -223,13 +259,67 @@ mod tests {
     #[tokio::test]
     async fn run_returns_failure_reason_when_an_effect_fails() {
         let handler = FakeHandler {
-            discover_result: Err("no cardano node".to_string()),
+            export_result: Err("disk full".to_string()),
             ..FakeHandler::succeeding()
         };
 
         let result = run(&handler, &FakeUserInterface::succeeding()).await;
 
-        assert_eq!(Err("no cardano node".to_string()), result);
+        assert_eq!(Err("disk full".to_string()), result);
+    }
+
+    #[tokio::test]
+    async fn run_reviews_empty_values_with_the_discovery_failure_as_notice() {
+        let handler = FakeHandler {
+            discover_result: Err("no cardano node".to_string()),
+            ..FakeHandler::succeeding()
+        };
+        let user_interface = FakeUserInterface::succeeding();
+
+        let result = run(&handler, &user_interface).await;
+
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        assert_eq!(
+            vec![Store::default()],
+            *user_interface.received_review_stores.lock().unwrap()
+        );
+        assert_eq!(
+            vec![Some("no cardano node".to_string())],
+            *user_interface.received_review_notices.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_tells_the_discovery_failure_notice_only_in_the_first_review() {
+        let handler = FakeHandler {
+            discover_result: Err("no cardano node".to_string()),
+            ..FakeHandler::succeeding()
+        };
+        let user_interface = FakeUserInterface {
+            review_edits: Mutex::new(VecDeque::from([("network", "preprod")])),
+            ..FakeUserInterface::succeeding()
+        };
+
+        let result = run(&handler, &user_interface).await;
+
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        assert_eq!(
+            vec![Some("no cardano node".to_string()), None],
+            *user_interface.received_review_notices.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_reviews_without_notice_when_the_discovery_succeeds() {
+        let user_interface = FakeUserInterface::succeeding();
+
+        let result = run(&FakeHandler::succeeding(), &user_interface).await;
+
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        assert_eq!(
+            vec![None],
+            *user_interface.received_review_notices.lock().unwrap()
+        );
     }
 
     #[tokio::test]
@@ -265,6 +355,37 @@ mod tests {
         assert_eq!(
             vec![vec![], validation_errors],
             *user_interface.received_review_errors.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_reviews_again_the_values_guessed_again_after_an_edit_in_the_review() {
+        let user_interface = FakeUserInterface {
+            review_edits: Mutex::new(VecDeque::from([("network", "preprod")])),
+            ..FakeUserInterface::succeeding()
+        };
+
+        let result = run(&FakeHandler::succeeding(), &user_interface).await;
+
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        let stores = user_interface.received_review_stores.lock().unwrap();
+        assert_eq!(2, stores.len(), "Expected two reviews, got {stores:?}");
+        assert_eq!(
+            Some("for preprod"),
+            stores[1].get("guessed").map(|entry| entry.value.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn run_reviews_once_when_the_user_confirms_without_edit() {
+        let user_interface = FakeUserInterface::succeeding();
+
+        let result = run(&FakeHandler::succeeding(), &user_interface).await;
+
+        assert_eq!(Ok(RunOutcome::Completed), result);
+        assert_eq!(
+            1,
+            user_interface.received_review_stores.lock().unwrap().len()
         );
     }
 

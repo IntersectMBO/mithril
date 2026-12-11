@@ -6,8 +6,15 @@ use tracing::info;
 
 use crate::CommandContext;
 use crate::runner::{RunOutcome, run};
-use crate::setups::signer::{SIGNER_SETUP_RESULT, SignerEffectHandler, signer_schema};
+use crate::setups::signer::{
+    NETWORK, NETWORK_MAGIC, SIGNER_SETUP_RESULT, SignerEffectHandler, signer_schema,
+};
 use crate::tui::user_interface::TuiUserInterface;
+
+/// Keys of the store values the signer values are guessed from: the Cardano network
+///
+/// See [network_from_store].
+pub const SIGNER_GUESS_KEYS: [&str; 2] = [NETWORK, NETWORK_MAGIC];
 
 /// Set up a Mithril signer
 #[derive(Parser, Debug, Clone)]
@@ -19,9 +26,10 @@ impl SignerCommand {
         context.require_unstable("signer", None)?;
         info!("signer command");
 
-        let user_interface = TuiUserInterface::new(signer_schema(), SIGNER_SETUP_RESULT);
+        let user_interface = TuiUserInterface::new(signer_schema(), SIGNER_SETUP_RESULT)
+            .with_guess_keys(&SIGNER_GUESS_KEYS);
 
-        match run(&SignerEffectHandler, &user_interface)
+        match run(&SignerEffectHandler::host(), &user_interface)
             .await
             .map_err(|reason| anyhow!(reason))?
         {
