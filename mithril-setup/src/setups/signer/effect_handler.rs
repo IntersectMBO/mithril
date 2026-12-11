@@ -387,7 +387,6 @@ mod tests {
         let discovered = handler.discover().await.unwrap();
         let mut store = handler.guess(discovered).await.unwrap();
 
-        store.unset(NETWORK_MAGIC);
         store.set(NETWORK, "private", Origin::User);
         let store = handler.guess(store).await.unwrap();
 
