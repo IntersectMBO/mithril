@@ -129,6 +129,7 @@ impl CardanoDbVerifyCommand {
             &cardano_db_message.certificate_hash,
         )
         .await?;
+        shared_steps::check_certificate_certifies_snapshot(&certificate, &cardano_db_message)?;
 
         let verified_digests = shared_steps::download_and_verify_digests(
             2,

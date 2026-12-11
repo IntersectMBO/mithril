@@ -1,12 +1,14 @@
 #[cfg(feature = "fs")]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[cfg(feature = "fs")]
 use slog::Logger;
+#[cfg(feature = "fs")]
+use thiserror::Error;
 
 #[cfg(feature = "fs")]
-use mithril_cardano_node_internal_database::entities::ImmutableFile;
+use mithril_cardano_node_internal_database::{IMMUTABLE_DIR, entities::ImmutableFile};
 #[cfg(feature = "fs")]
 use mithril_common::{crypto_helper::MKProof, messages::CertificateMessage};
 
@@ -30,6 +32,19 @@ use super::{
     DownloadUnpackOptions, ImmutableFileRange, download_unpack::InternalArtifactDownloader,
     proving::InternalArtifactProver,
 };
+
+/// Error raised when a database directory holds no immutable file to verify.
+#[cfg(feature = "fs")]
+#[derive(Error, Debug, PartialEq, Eq)]
+pub enum CardanoDatabaseImmutablesError {
+    /// The database directory has no immutable directory.
+    #[error("Couldn't find the '{}' folder in '{}'", IMMUTABLE_DIR, .0.display())]
+    MissingImmutableDirectory(PathBuf),
+
+    /// The immutable directory of the database holds no immutable file.
+    #[error("There are no immutable files in '{}'", .0.display())]
+    NoImmutableFile(PathBuf),
+}
 
 /// HTTP client for CardanoDatabase API from the aggregator
 pub struct CardanoDatabaseClient {
@@ -149,6 +164,10 @@ impl CardanoDatabaseClient {
     }
 
     /// Get the given Cardano database data by hash
+    ///
+    /// A [CardanoDatabaseSnapshotHashError](crate::cardano_database_client::CardanoDatabaseSnapshotHashError)
+    /// is returned when the hash is not a valid hexadecimal hash, or when the aggregator returns
+    /// another snapshot than the one requested.
     pub async fn get(&self, hash: &str) -> MithrilResult<Option<CardanoDatabaseSnapshot>> {
         self.artifact_retriever.get(hash).await
     }
@@ -242,10 +261,20 @@ impl CardanoDatabaseClient {
             .await
     }
 
-    /// Checks if immutable directory exists with at least one immutable in it
+    /// Checks if the immutable directory of the database exists with at least one immutable in it
     #[cfg(feature = "fs")]
     pub fn check_has_immutables(&self, database_dir: &Path) -> MithrilResult<()> {
-        ImmutableFile::at_least_one_immutable_files_exist_in_dir(database_dir)?;
+        let immutable_dir = database_dir.join(IMMUTABLE_DIR);
+        if !immutable_dir.is_dir() {
+            return Err(CardanoDatabaseImmutablesError::MissingImmutableDirectory(
+                database_dir.to_path_buf(),
+            )
+            .into());
+        }
+        if !ImmutableFile::at_least_one_immutable_files_exist_in_dir(&immutable_dir)? {
+            return Err(CardanoDatabaseImmutablesError::NoImmutableFile(immutable_dir).into());
+        }
+
         Ok(())
     }
 
@@ -419,11 +448,97 @@ pub(crate) mod test_dependency_injector {
 
     mod tests {
         #[cfg(feature = "fs")]
+        use mithril_cardano_node_internal_database::test::DummyCardanoDbBuilder;
+        #[cfg(feature = "fs")]
+        use mithril_common::test::TempDir;
+
+        #[cfg(feature = "fs")]
         use crate::feedback::StackFeedbackReceiver;
 
         use crate::common::test::Dummy;
 
         use super::*;
+
+        #[cfg(feature = "fs")]
+        #[test]
+        fn check_has_immutables_accepts_the_immutable_directory_at_the_root_of_the_database() {
+            let database =
+                DummyCardanoDbBuilder::new("check_has_immutables_database_with_immutables")
+                    .with_immutables(&[1])
+                    .build();
+            let client =
+                CardanoDatabaseClientDependencyInjector::new().build_cardano_database_client();
+
+            client
+                .check_has_immutables(database.get_dir())
+                .expect("the immutable directory at the root of the database must be accepted");
+        }
+
+        #[cfg(feature = "fs")]
+        #[test]
+        fn check_has_immutables_reports_the_database_directory_without_immutable_directory() {
+            let database_dir = TempDir::create(
+                "cardano_database_client",
+                "check_has_immutables_names_the_database_directory",
+            );
+            let client =
+                CardanoDatabaseClientDependencyInjector::new().build_cardano_database_client();
+
+            let error = client
+                .check_has_immutables(&database_dir)
+                .expect_err("a database without immutable directory must be refused");
+
+            assert_eq!(
+                error.downcast_ref::<CardanoDatabaseImmutablesError>(),
+                Some(&CardanoDatabaseImmutablesError::MissingImmutableDirectory(
+                    database_dir
+                ))
+            );
+        }
+
+        #[cfg(feature = "fs")]
+        #[test]
+        fn check_has_immutables_reports_the_immutable_directory_without_immutable_file() {
+            let database_dir = TempDir::create(
+                "cardano_database_client",
+                "check_has_immutables_names_the_empty_immutable_directory",
+            );
+            std::fs::create_dir(database_dir.join(IMMUTABLE_DIR)).unwrap();
+            let client =
+                CardanoDatabaseClientDependencyInjector::new().build_cardano_database_client();
+
+            let error = client
+                .check_has_immutables(&database_dir)
+                .expect_err("an empty immutable directory must be refused");
+
+            assert_eq!(
+                error.downcast_ref::<CardanoDatabaseImmutablesError>(),
+                Some(&CardanoDatabaseImmutablesError::NoImmutableFile(
+                    database_dir.join(IMMUTABLE_DIR)
+                ))
+            );
+        }
+
+        #[cfg(feature = "fs")]
+        #[test]
+        fn check_has_immutables_rejects_an_immutable_directory_nested_under_the_database_directory()
+        {
+            let database_dir = TempDir::create(
+                "cardano_database_client",
+                "check_has_immutables_rejects_a_nested_immutable_directory",
+            );
+            let nested_database =
+                DummyCardanoDbBuilder::new("check_has_immutables_nested_database")
+                    .with_immutables(&[1, 2])
+                    .build();
+            std::fs::rename(nested_database.get_dir(), database_dir.join("nested")).unwrap();
+            let client =
+                CardanoDatabaseClientDependencyInjector::new().build_cardano_database_client();
+
+            client
+                .check_has_immutables(&database_dir)
+                .expect_err("only the immutable directory of the database itself is accepted");
+        }
 
         #[cfg(feature = "fs")]
         #[test]

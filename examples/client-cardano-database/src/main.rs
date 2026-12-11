@@ -104,6 +104,12 @@ async fn main() -> MithrilResult<()> {
         include_ancillary: true,
         ..DownloadUnpackOptions::default()
     };
+    println!("Downloading and verifying digests file authenticity...");
+    let verified_digests = client
+        .cardano_database_v2()
+        .download_and_verify_digests(&certificate, &cardano_database_snapshot)
+        .await?;
+
     client
         .cardano_database_v2()
         .download_unpack(
@@ -112,12 +118,6 @@ async fn main() -> MithrilResult<()> {
             &unpacked_dir,
             download_unpack_options,
         )
-        .await?;
-
-    println!("Downloading and verifying digests file authenticity...");
-    let verified_digests = client
-        .cardano_database_v2()
-        .download_and_verify_digests(&certificate, &cardano_database_snapshot)
         .await?;
 
     println!("Sending usage statistics to the aggregator...");

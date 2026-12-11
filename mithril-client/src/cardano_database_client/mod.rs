@@ -136,6 +136,13 @@
 //!     include_ancillary: true,
 //!     ..DownloadUnpackOptions::default()
 //! };
+//! let verified_digests = client
+//!     .cardano_database_v2()
+//!     .download_and_verify_digests(
+//!         &certificate,
+//!         &cardano_database_snapshot)
+//!     .await?;
+//!
 //! client
 //!     .cardano_database_v2()
 //!     .download_unpack(
@@ -144,13 +151,6 @@
 //!         &target_directory,
 //!         download_unpack_options,
 //!     )
-//!     .await?;
-//!
-//! let verified_digests = client
-//!     .cardano_database_v2()
-//!     .download_and_verify_digests(
-//!         &certificate,
-//!         &cardano_database_snapshot)
 //!     .await?;
 //!
 //! let allow_missing_immutables_files = false;
@@ -181,16 +181,26 @@ mod statistics;
 #[cfg(test)]
 pub(crate) use api::test_dependency_injector::CardanoDatabaseClientDependencyInjector;
 pub use api::{CardanoDatabaseAggregatorRequest, CardanoDatabaseClient};
+pub use fetch::CardanoDatabaseSnapshotHashError;
 
 cfg_fs! {
     mod immutable_file_range;
     mod download_unpack;
     mod proving;
 
+    pub use api::CardanoDatabaseImmutablesError;
     pub use download_unpack::{CardanoDatabaseDownloadError, DownloadUnpackOptions};
     pub use immutable_file_range::ImmutableFileRange;
-    pub use proving::{CardanoDatabaseVerificationError, ImmutableVerificationResult};
+    pub use proving::{
+        CardanoDatabaseDigestsError, CardanoDatabaseVerificationError, ImmutableVerificationResult,
+    };
     pub use proving::VerifiedDigests;
+
+    pub use mithril_cardano_node_internal_database::{
+        IMMUTABLE_DIR, LEDGER_DIR, immutable_trio_names,
+    };
+
+    pub use crate::utils::{CLEAN_FILE_NAME, PROTOCOL_MAGIC_ID_FILENAME};
 }
 
 cfg_fs_unstable! {

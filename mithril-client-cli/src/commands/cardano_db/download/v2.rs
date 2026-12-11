@@ -9,7 +9,8 @@ use std::{
 use mithril_client::{
     CardanoDatabaseSnapshot, MithrilResult,
     cardano_database_client::{
-        CardanoDatabaseClient, DownloadUnpackOptions, ImmutableFileRange, IpfsShare,
+        CLEAN_FILE_NAME, CardanoDatabaseClient, DownloadUnpackOptions, ImmutableFileRange,
+        IpfsShare,
     },
     common::{ImmutableFileNumber, Percentage, SignedEntityTypeDiscriminants},
 };
@@ -17,7 +18,7 @@ use mithril_client::{
 use crate::{
     CommandContext,
     commands::cardano_db::{
-        download::DB_DIRECTORY_NAME,
+        download::{DB_DIRECTORY_NAME, cleanup},
         shared_steps::{self, ComputeCardanoDatabaseMessageOptions},
     },
     utils::{
@@ -219,10 +220,26 @@ impl PreparedCardanoDbV2Download {
             &cardano_db_message.certificate_hash,
         )
         .await?;
+        shared_steps::check_certificate_certifies_snapshot(&certificate, &cardano_db_message)?;
+
+        let verified_digests = shared_steps::download_and_verify_digests(
+            3,
+            progress_printer,
+            &client,
+            &certificate,
+            &cardano_db_message,
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "Can not download and verify digests file for cardano db snapshot with hash: '{}'",
+                self.hash
+            )
+        })?;
 
         Self::download_and_unpack_cardano_database_snapshot(
             context.logger(),
-            3,
+            4,
             progress_printer,
             client.cardano_database_v2(),
             &cardano_db_message,
@@ -237,28 +254,13 @@ impl PreparedCardanoDbV2Download {
             )
         })?;
 
-        let verified_digests = shared_steps::download_and_verify_digests(
-            4,
-            progress_printer,
-            &client,
-            &certificate,
-            &cardano_db_message,
-        )
-        .await
-        .with_context(|| {
-            format!(
-                "Can not download and verify digests file for cardano db snapshot with hash: '{}'",
-                self.hash
-            )
-        })?;
-
         let options = ComputeCardanoDatabaseMessageOptions {
             db_dir: restoration_options.db_dir.clone(),
             immutable_file_range: restoration_options.immutable_file_range,
             allow_missing: false,
         };
 
-        let merkle_proof = shared_steps::verify_cardano_database(
+        let verification_result = shared_steps::verify_cardano_database(
             5,
             progress_printer,
             &client,
@@ -267,8 +269,15 @@ impl PreparedCardanoDbV2Download {
             &options,
             &verified_digests,
         )
-        .await
-        .with_context(|| format!("Can not verify cardano database for hash: '{}'", self.hash))?;
+        .await;
+        let merkle_proof = self.remove_download_rejected_by_verification(
+            context.logger(),
+            verification_result,
+            &restoration_options.db_dir,
+            &options.immutable_file_range,
+            cardano_db_message.beacon.immutable_file_number,
+            &restoration_options.download_unpack_options,
+        )?;
 
         let message = shared_steps::compute_cardano_db_snapshot_message(
             6,
@@ -299,6 +308,34 @@ impl PreparedCardanoDbV2Download {
         )?;
 
         Ok(())
+    }
+
+    /// Hand over the result of the verification, after removing what the download wrote when
+    /// the verification rejected it.
+    fn remove_download_rejected_by_verification<T>(
+        &self,
+        logger: &Logger,
+        verification_result: MithrilResult<T>,
+        db_dir: &Path,
+        immutable_file_range: &ImmutableFileRange,
+        last_immutable_file_number: ImmutableFileNumber,
+        download_unpack_options: &DownloadUnpackOptions,
+    ) -> MithrilResult<T> {
+        verification_result.map_err(|error| {
+            cleanup::remove_rejected_download(
+                logger,
+                &error,
+                db_dir,
+                immutable_file_range,
+                last_immutable_file_number,
+                download_unpack_options,
+            );
+
+            error.context(format!(
+                "Can not verify cardano database for hash: '{}'",
+                self.hash
+            ))
+        })
     }
 
     /// Whether the IPFS RPC URL contains credentials, which take precedence over the IPFS RPC
@@ -336,7 +373,7 @@ impl PreparedCardanoDbV2Download {
             .immutable_file_range
             .length(cardano_db.beacon.immutable_file_number);
 
-        total_immutables_restored * cardano_db.immutables.average_size_uncompressed
+        total_immutables_restored.saturating_mul(cardano_db.immutables.average_size_uncompressed)
     }
 
     fn add_safety_margin(size: u64, margin_ratio: f64) -> u64 {
@@ -354,9 +391,9 @@ impl PreparedCardanoDbV2Download {
                 Self::compute_total_immutables_restored_size(cardano_db, restoration_options);
 
             let mut total_size =
-                total_immutables_restored_size + cardano_db.digests.size_uncompressed;
+                total_immutables_restored_size.saturating_add(cardano_db.digests.size_uncompressed);
             if restoration_options.download_unpack_options.include_ancillary {
-                total_size += cardano_db.ancillary.size_uncompressed;
+                total_size = total_size.saturating_add(cardano_db.ancillary.size_uncompressed);
             }
 
             Self::add_safety_margin(
@@ -433,7 +470,7 @@ impl PreparedCardanoDbV2Download {
         }
 
         // Append 'clean' file to speedup node bootstrap
-        if let Err(error) = File::create(restoration_options.db_dir.join("clean")) {
+        if let Err(error) = File::create(restoration_options.db_dir.join(CLEAN_FILE_NAME)) {
             warn!(
                 logger, "Could not create clean shutdown marker file in directory '{}'", restoration_options.db_dir.display();
                 "error" => error.to_string()
@@ -446,8 +483,13 @@ impl PreparedCardanoDbV2Download {
 
 #[cfg(test)]
 mod tests {
+    use mithril_client::cardano_database_client::{
+        CardanoDatabaseVerificationError, IMMUTABLE_DIR, ImmutableVerificationResult,
+        immutable_trio_names,
+    };
     use mithril_client::common::test::Dummy;
     use mithril_client::common::{AncillaryMessagePart, DigestsMessagePart, ImmutablesMessagePart};
+    use mithril_common::test::TempDir;
 
     use crate::ConfigParameters;
 
@@ -467,6 +509,105 @@ mod tests {
             ipfs_share: None,
             allow_override: false,
         }
+    }
+
+    fn downloaded_database_dir(name: &str) -> PathBuf {
+        let db_dir = TempDir::create("client-cli", name).join(DB_DIRECTORY_NAME);
+        let immutable_dir = db_dir.join(IMMUTABLE_DIR);
+        std::fs::create_dir_all(&immutable_dir).unwrap();
+        for file_name in (0..=1).flat_map(immutable_trio_names) {
+            File::create(immutable_dir.join(file_name)).unwrap();
+        }
+        File::create(db_dir.join(CLEAN_FILE_NAME)).unwrap();
+
+        db_dir
+    }
+
+    fn rejection() -> anyhow::Error {
+        anyhow::Error::from(
+            CardanoDatabaseVerificationError::ImmutableFilesVerification(
+                ImmutableVerificationResult {
+                    immutables_dir: PathBuf::new(),
+                    missing: vec![],
+                    tampered: vec!["00001.chunk".to_string()],
+                    non_verifiable: vec![],
+                },
+            ),
+        )
+    }
+
+    fn discard_logger() -> Logger {
+        Logger::root(slog::Discard, slog::o!())
+    }
+
+    #[test]
+    fn remove_download_rejected_by_verification_removes_the_download_on_a_rejection() {
+        let db_dir = downloaded_database_dir(
+            "remove_download_rejected_by_verification_removes_the_download_on_a_rejection",
+        );
+
+        let error = dummy_prepared_command()
+            .remove_download_rejected_by_verification::<()>(
+                &discard_logger(),
+                Err(rejection()),
+                &db_dir,
+                &ImmutableFileRange::Full,
+                1,
+                &DownloadUnpackOptions::default(),
+            )
+            .expect_err("the rejection must be handed over");
+
+        assert!(error.downcast_ref::<CardanoDatabaseVerificationError>().is_some());
+        assert!(!db_dir.exists(), "nothing of the download must remain");
+    }
+
+    #[test]
+    fn remove_download_rejected_by_verification_keeps_the_download_on_another_error() {
+        let db_dir = downloaded_database_dir(
+            "remove_download_rejected_by_verification_keeps_the_download_on_another_error",
+        );
+
+        dummy_prepared_command()
+            .remove_download_rejected_by_verification::<()>(
+                &discard_logger(),
+                Err(anyhow::anyhow!("the verification could not run")),
+                &db_dir,
+                &ImmutableFileRange::Full,
+                1,
+                &DownloadUnpackOptions::default(),
+            )
+            .expect_err("the error must be handed over");
+
+        assert!(db_dir.join(CLEAN_FILE_NAME).exists());
+        assert_eq!(
+            std::fs::read_dir(db_dir.join(IMMUTABLE_DIR)).unwrap().count(),
+            6
+        );
+    }
+
+    #[test]
+    fn remove_download_rejected_by_verification_keeps_the_download_when_it_is_verified() {
+        let db_dir = downloaded_database_dir(
+            "remove_download_rejected_by_verification_keeps_the_download_when_it_is_verified",
+        );
+
+        let verified = dummy_prepared_command()
+            .remove_download_rejected_by_verification(
+                &discard_logger(),
+                Ok("merkle proof"),
+                &db_dir,
+                &ImmutableFileRange::Full,
+                1,
+                &DownloadUnpackOptions::default(),
+            )
+            .expect("the verification result must be handed over");
+
+        assert_eq!(verified, "merkle proof");
+        assert!(db_dir.join(CLEAN_FILE_NAME).exists());
+        assert_eq!(
+            std::fs::read_dir(db_dir.join(IMMUTABLE_DIR)).unwrap().count(),
+            6
+        );
     }
 
     fn context_without_unstable() -> CommandContext {
