@@ -11,9 +11,9 @@ use crate::entities::{ChainAddress, TxDatum};
 
 /// A Fake [ChainObserver] for testing purpose using fixed data.
 pub struct FakeChainObserver {
-    /// A list of [SignerWithStake], used for [get_current_stake_distribution].
+    /// A list of [SignerWithStake], used for [get_stake_distribution_for_epoch].
     ///
-    /// [get_current_stake_distribution]: ChainObserver::get_current_stake_distribution
+    /// [get_stake_distribution_for_epoch]: ChainObserver::get_stake_distribution_for_epoch
     pub signers: RwLock<Vec<SignerWithStake>>,
 
     /// A [TimePoint], used by [get_current_epoch]
@@ -117,7 +117,7 @@ impl FakeChainObserver {
     }
 
     /// Set the signers that will use to compute the result of
-    /// [get_current_stake_distribution][ChainObserver::get_current_stake_distribution].
+    /// [get_stake_distribution_for_epoch][ChainObserver::get_stake_distribution_for_epoch].
     pub async fn set_signers(&self, new_signers: Vec<SignerWithStake>) {
         let mut signers = self.signers.write().await;
         *signers = new_signers;
@@ -189,9 +189,14 @@ impl ChainObserver for FakeChainObserver {
             .map(|time_point| time_point.chain_point.clone()))
     }
 
-    async fn get_current_stake_distribution(
+    async fn get_stake_distribution_for_epoch(
         &self,
+        epoch: Epoch,
     ) -> Result<Option<StakeDistribution>, ChainObserverError> {
+        let time_point = self.current_time_point.read().await;
+        if time_point.as_ref().map(|tp| tp.epoch) != Some(epoch) {
+            return Ok(None);
+        }
         Ok(Some(
             self.signers
                 .read()
@@ -236,10 +241,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_get_current_stake_distribution() {
-        let fake_observer = FakeChainObserver::new(None);
+    async fn test_get_stake_distribution_for_epoch() {
+        let fake_observer = FakeChainObserver::default();
         fake_observer.set_signers(fake_data::signers_with_stakes(2)).await;
-        let stake_distribution = fake_observer.get_current_stake_distribution().await;
+        let stake_distribution = fake_observer.get_stake_distribution_for_epoch(Epoch(10)).await;
 
         assert_eq!(
             2,

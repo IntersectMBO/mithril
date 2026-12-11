@@ -38,9 +38,10 @@ pub trait ChainObserver: Sync + Send {
     /// Retrieve the current chain point of the Cardano network
     async fn get_current_chain_point(&self) -> Result<Option<ChainPoint>, ChainObserverError>;
 
-    /// Retrieve the current stake distribution of the Cardano network
-    async fn get_current_stake_distribution(
+    /// Retrieve the mark stake distribution if the ledger is in the requested epoch.
+    async fn get_stake_distribution_for_epoch(
         &self,
+        epoch: Epoch,
     ) -> Result<Option<StakeDistribution>, ChainObserverError>;
 
     /// Retrieve the current KES period
