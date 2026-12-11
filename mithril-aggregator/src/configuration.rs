@@ -158,6 +158,12 @@ pub trait ConfigurationSource {
         panic!("run_interval is not implemented.");
     }
 
+    /// Minimum time in ms given to the signers to send their signatures before a certificate is
+    /// created, counted from the moment the aggregator sees its beacon available
+    fn minimum_signing_window_ms(&self) -> u64 {
+        panic!("minimum_signing_window_ms is not implemented.");
+    }
+
     /// Directory of the Cardano node store.
     fn db_directory(&self) -> PathBuf {
         panic!("db_directory is not implemented.");
@@ -544,6 +550,11 @@ pub struct ServeCommandConfiguration {
     #[example = "`60000`"]
     pub run_interval: u64,
 
+    /// Minimum time in ms given to the signers to send their signatures before a certificate is
+    /// created, counted from the moment the aggregator sees its beacon available
+    #[example = "`120000`"]
+    pub minimum_signing_window_ms: u64,
+
     /// Directory of the Cardano node store.
     pub db_directory: PathBuf,
 
@@ -860,6 +871,7 @@ impl ServeCommandConfiguration {
             server_port: 8000,
             public_server_url: None,
             run_interval: 5000,
+            minimum_signing_window_ms: 0,
             db_directory: PathBuf::new(),
             // Note: this is a band-aid solution to avoid IO operations in the `mithril-aggregator`
             // crate directory.
@@ -1011,6 +1023,10 @@ impl ConfigurationSource for ServeCommandConfiguration {
 
     fn run_interval(&self) -> u64 {
         self.run_interval
+    }
+
+    fn minimum_signing_window_ms(&self) -> u64 {
+        self.minimum_signing_window_ms
     }
 
     fn db_directory(&self) -> PathBuf {
@@ -1258,6 +1274,10 @@ pub struct DefaultConfiguration {
 
     /// Delay to wait between two signature processing attempts after an error
     pub signature_processor_wait_delay_on_error_ms: u64,
+
+    /// Minimum time in ms given to the signers to send their signatures before a certificate is
+    /// created, counted from the moment the aggregator sees its beacon available
+    pub minimum_signing_window_ms: u64,
 }
 
 impl Default for DefaultConfiguration {
@@ -1292,6 +1312,7 @@ impl Default for DefaultConfiguration {
             persist_usage_report_interval_in_seconds: 10,
             aggregate_signature_type: "Concatenation".to_string(),
             signature_processor_wait_delay_on_error_ms: 1000,
+            minimum_signing_window_ms: 0,
         }
     }
 }
@@ -1386,6 +1407,7 @@ impl Source for DefaultConfiguration {
             &namespace,
             myself.signature_processor_wait_delay_on_error_ms
         );
+        register_config_value!(result, &namespace, myself.minimum_signing_window_ms);
         Ok(result)
     }
 }

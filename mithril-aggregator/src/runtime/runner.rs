@@ -20,14 +20,19 @@ pub struct AggregatorConfig {
 
     /// Whether the aggregator is a follower
     pub is_follower: bool,
+
+    /// Minimum time given to the signers to send their signatures before a certificate is
+    /// created, counted from the moment the aggregator sees its beacon available
+    pub minimum_signing_window: Duration,
 }
 
 impl AggregatorConfig {
     /// Create a new instance of AggregatorConfig.
-    pub fn new(interval: Duration, is_follower: bool) -> Self {
+    pub fn new(interval: Duration, is_follower: bool, minimum_signing_window: Duration) -> Self {
         Self {
             interval,
             is_follower,
+            minimum_signing_window,
         }
     }
 }

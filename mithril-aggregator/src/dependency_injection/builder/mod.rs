@@ -467,6 +467,7 @@ impl DependenciesBuilder {
         let config = AggregatorConfig::new(
             Duration::from_millis(self.configuration.run_interval()),
             self.configuration.is_follower_aggregator(),
+            Duration::from_millis(self.configuration.minimum_signing_window_ms()),
         );
         let runtime = AggregatorRuntime::new(
             config,

@@ -604,7 +604,7 @@ mod tests {
         is_follower: bool,
     ) -> AggregatorRuntime {
         AggregatorRuntime::new(
-            AggregatorConfig::new(Duration::from_millis(20), is_follower),
+            AggregatorConfig::new(Duration::from_millis(20), is_follower, Duration::ZERO),
             init_state,
             Arc::new(runner),
             TestLogger::stdout(),
