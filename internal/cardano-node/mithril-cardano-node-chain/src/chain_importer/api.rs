@@ -16,6 +16,11 @@ use mithril_common::entities::{
 pub trait ChainDataImporter: Send + Sync {
     /// Import data stored on the chain up to the given beacon into the system
     async fn import(&self, up_to_beacon: BlockNumber) -> StdResult<()>;
+
+    /// Finish computing range roots when the raw blocks through the beacon are already stored.
+    async fn import_block_range_roots(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
+        self.import(up_to_beacon).await
+    }
 }
 
 /// Cardano chain data store
