@@ -63,8 +63,9 @@ mock! {
 
         async fn get_current_chain_point(&self) -> Result<Option<ChainPoint>, ChainObserverError>;
 
-        async fn get_current_stake_distribution(
+        async fn get_stake_distribution_for_epoch(
             &self,
+            epoch: Epoch,
         ) -> Result<Option<StakeDistribution>, ChainObserverError>;
 
         async fn get_current_kes_period(

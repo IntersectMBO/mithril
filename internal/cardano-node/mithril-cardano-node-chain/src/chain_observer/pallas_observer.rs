@@ -14,8 +14,8 @@ use pallas_network::{
         localstate::{
             Client,
             queries_v16::{
-                self, Addr, Addrs, ChainBlockNumber, GenesisConfig, StakeSnapshots, Stakes,
-                TransactionOutput, UTxOByAddress,
+                self, Addr, Addrs, ChainBlockNumber, GenesisConfig, Stakes, TransactionOutput,
+                UTxOByAddress,
             },
         },
     },
@@ -71,36 +71,23 @@ impl PallasChainObserver {
             .with_context(|| "PallasChainObserver failed to create new client")
     }
 
-    /// Fetches the current era using the provided `statequery` client.
-    async fn get_era(&self, statequery: &mut Client) -> StdResult<u16> {
+    /// Acquires the tip and fetches the era of that ledger state.
+    async fn acquire_and_get_era(&self, statequery: &mut Client) -> StdResult<u16> {
         statequery
             .acquire(None)
             .await
             .with_context(|| "PallasChainObserver failed to acquire statequery")?;
 
-        let era = queries_v16::get_current_era(statequery)
-            .await
-            .with_context(|| "PallasChainObserver failed to get current era")?;
-
-        Ok(era)
+        self.do_get_current_era_state_query(statequery).await
     }
 
-    /// Fetches the current epoch number using the provided `statequery` client.
-    async fn get_epoch(&self, statequery: &mut Client) -> StdResult<u32> {
-        statequery
-            .acquire(None)
-            .await
-            .with_context(|| "PallasChainObserver failed to acquire statequery")?;
-
-        let era = queries_v16::get_current_era(statequery)
-            .await
-            .with_context(|| "PallasChainObserver failed to get current era")?;
-
+    /// Fetches the epoch from the already acquired ledger state.
+    async fn get_epoch(statequery: &mut Client, era: u16) -> StdResult<Epoch> {
         let epoch = queries_v16::get_block_epoch_number(statequery, era)
             .await
             .with_context(|| "PallasChainObserver failed to get block epoch number")?;
 
-        Ok(epoch)
+        Ok(Epoch(u64::from(epoch)))
     }
 
     /// Returns the decoded inline [Datum] from the given transaction output.
@@ -182,27 +169,6 @@ impl PallasChainObserver {
         Ok(utxo)
     }
 
-    /// Fetches the current stake distribution using the provided `statequery` client.
-    async fn do_stake_snapshots_state_query(
-        &self,
-        statequery: &mut Client,
-    ) -> StdResult<StakeSnapshots> {
-        statequery
-            .acquire(None)
-            .await
-            .with_context(|| "PallasChainObserver failed to acquire statequery")?;
-
-        let era = queries_v16::get_current_era(statequery)
-            .await
-            .with_context(|| "PallasChainObserver failed to get current era")?;
-
-        let state_snapshot = queries_v16::get_stake_snapshots(statequery, era, SMaybe::None)
-            .await
-            .with_context(|| "PallasChainObserver failed to get stake snapshot")?;
-
-        Ok(state_snapshot)
-    }
-
     /// Returns the stake pool hash from the given bytestring.
     fn get_stake_pool_hash(&self, key: &Bytes) -> Result<String, ChainObserverError> {
         let pool_id_bech32 = encode_bech32("pool", key)
@@ -214,10 +180,17 @@ impl PallasChainObserver {
     async fn get_stake_distribution(
         &self,
         client: &mut NodeClient,
+        epoch: Epoch,
     ) -> Result<Option<StakeDistribution>, ChainObserverError> {
         let statequery = client.statequery();
 
-        let stake_snapshot = self.do_stake_snapshots_state_query(statequery).await?;
+        let era = self.acquire_and_get_era(statequery).await?;
+        if Self::get_epoch(statequery, era).await? != epoch {
+            return Ok(None);
+        }
+        let stake_snapshot = queries_v16::get_stake_snapshots(statequery, era, SMaybe::None)
+            .await
+            .context("PallasChainObserver failed to get stake snapshot")?;
 
         let mut stake_distribution = StakeDistribution::new();
 
@@ -397,7 +370,7 @@ impl ChainObserver for PallasChainObserver {
     async fn get_current_era(&self) -> Result<Option<String>, ChainObserverError> {
         let mut client = self.get_client().await?;
 
-        let era = self.get_era(client.statequery()).await?;
+        let era = self.acquire_and_get_era(client.statequery()).await?;
 
         let era = Era::try_from(era + ERA_OFFSET)
             .with_context(|| "PallasChainObserver failed to convert: '{era}' to Era")?;
@@ -412,13 +385,15 @@ impl ChainObserver for PallasChainObserver {
     async fn get_current_epoch(&self) -> Result<Option<Epoch>, ChainObserverError> {
         let mut client = self.get_client().await?;
 
-        let epoch = self.get_epoch(client.statequery()).await?;
+        let statequery = client.statequery();
+        let era = self.acquire_and_get_era(statequery).await?;
+        let epoch = Self::get_epoch(statequery, era).await?;
 
         self.post_process_statequery(&mut client).await?;
 
         client.abort().await;
 
-        Ok(Some(Epoch(epoch as u64)))
+        Ok(Some(epoch))
     }
 
     async fn get_current_chain_point(&self) -> Result<Option<ChainPoint>, ChainObserverError> {
@@ -448,12 +423,13 @@ impl ChainObserver for PallasChainObserver {
         Ok(datums)
     }
 
-    async fn get_current_stake_distribution(
+    async fn get_stake_distribution_for_epoch(
         &self,
+        epoch: Epoch,
     ) -> Result<Option<StakeDistribution>, ChainObserverError> {
         let mut client = self.get_client().await?;
 
-        let stake_distribution = self.get_stake_distribution(&mut client).await?;
+        let stake_distribution = self.get_stake_distribution(&mut client, epoch).await?;
 
         self.post_process_statequery(&mut client).await?;
 
@@ -792,11 +768,11 @@ mod tests {
     #[tokio::test]
     async fn get_current_stake_distribution() {
         let socket_path = create_temp_dir("get_current_stake_distribution").join("node.socket");
-        let server = setup_server(socket_path.clone(), 2).await;
+        let server = setup_server(socket_path.clone(), 3).await;
         let client = tokio::spawn(async move {
             let observer =
                 super::PallasChainObserver::new(socket_path.as_path(), CardanoNetwork::TestNet(10));
-            observer.get_current_stake_distribution().await.unwrap()
+            observer.get_stake_distribution_for_epoch(Epoch(8)).await.unwrap()
         });
 
         let (_, client_res) = tokio::join!(server, client);
@@ -817,6 +793,19 @@ mod tests {
         );
 
         assert_eq!(expected_stake_distribution, computed_stake_distribution);
+    }
+
+    #[tokio::test]
+    async fn stake_distribution_is_unavailable_for_another_epoch() {
+        let socket_path = create_temp_dir("stake_epoch_mismatch").join("node.socket");
+        let server = setup_server(socket_path.clone(), 2).await;
+        let client = tokio::spawn(async move {
+            let observer = PallasChainObserver::new(&socket_path, CardanoNetwork::TestNet(10));
+            observer.get_stake_distribution_for_epoch(Epoch(7)).await.unwrap()
+        });
+        let (server_result, result) = tokio::join!(server, client);
+        server_result.unwrap();
+        assert_eq!(None, result.unwrap());
     }
 
     #[tokio::test]
