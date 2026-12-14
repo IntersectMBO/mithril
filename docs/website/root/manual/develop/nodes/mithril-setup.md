@@ -12,7 +12,7 @@ import CompiledBinaries from '../../../compiled-binaries.mdx'
 :::info
 
 🚧 **Work in progress** 🚧
-Mithril setup help user to configure a Mithril environment (for now only `mithril-signer`)
+Mithril setup helps users configure a Mithril environment (currently only `mithril-signer`)
 
 :::
 
@@ -170,29 +170,23 @@ Display the help menu:
 You should see:
 
 ```bash
-This program shows, downloads and verifies certified blockchain artifacts.
+This program helps setting up Mithril environments.
 
 Usage: mithril-setup [OPTIONS] <COMMAND>
 
 Commands:
-  signer                      Mithril signer installation command
-  help                        Print this message or the help of the given subcommand(s)
+  signer  Set up a Mithril signer
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
-      --run-mode <RUN_MODE>
-          Run Mode
-
-          [env: RUN_MODE=]
-          [default: dev]
-
-  -v, --verbose...
-          Verbosity level (-v=warning, -vv=info, -vvv=debug, -vvvv=trace)
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-  -V, --version
-          Print version
+      --run-mode <RUN_MODE>      Run Mode [env: RUN_MODE=] [default: dev]
+  -v, --verbose...               Verbosity level (-v=warning, -vv=info, -vvv=debug, -vvvv=trace)
+      --json                     Enable JSON output for command results
+      --log-format-json          Enable JSON output for logs displayed according to verbosity level
+      --log-output <LOG_OUTPUT>  Redirect the logs to a file
+      --unstable                 Enable unstable commands
+  -h, --help                     Print help
+  -V, --version                  Print version
 ```
 
 Run in release mode with the default configuration:
@@ -200,7 +194,7 @@ Run in release mode with the default configuration:
 <Tabs groupId="system" queryString>
   <TabItem value="linux-mac" label="Linux / Mac">
   ```bash
-  ./mithril-setup
+  ./mithril-setup signer --unstable
   ```
   </TabItem>
 </Tabs>
@@ -210,7 +204,7 @@ Run in release mode with a specific mode:
 <Tabs groupId="system" queryString>
   <TabItem value="linux-mac" label="Linux / Mac">
   ```bash
-  ./mithril-setup --run-mode preview
+  ./mithril-setup signer --unstable --run-mode preview
   ```
   </TabItem>
 </Tabs>
