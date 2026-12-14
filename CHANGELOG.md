@@ -19,7 +19,7 @@ As a minor extension, we have adopted a slightly different versioning convention
 | mithril-signer      | `-`     |
 | mithril-stm         | `-`     |
 
-## Mithril Distribution [2650.0] - UNRELEASED
+## Mithril Distribution [2650.0] - 2026-12-14
 
 - **BREAKING** changes in Mithril client library:
   - The `MithrilCertificateVerifier::new` function takes the certificate chain cache and its verification mode as parameters, which only users building the certificate verifier without the `ClientBuilder` must provide (`None` and `CertificateVerifierCacheMode::default()` to keep the previous behavior).
