@@ -20,7 +20,6 @@ anyhow = { workspace = true }
 async-trait = { workspace = true }
 hex = { workspace = true }
 mithril-common = { path = "../../../mithril-common" }
-nom = "8.0.0"
 pallas-addresses = { version = "1.5.0" }
 pallas-codec = { version = "1.5.0" }
 pallas-network = { version = "1.5.0" }

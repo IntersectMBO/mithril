@@ -476,6 +476,11 @@ mod tests {
     use pallas_primitives::{DatumHash, Hash};
     use tokio::net::UnixListener;
 
+    use crate::chain_observer::{
+        CardanoCliChainObserver, CardanoCliRunner, ChainObserverBuilder, ChainObserverType,
+        MockCliRunner,
+    };
+
     use super::*;
 
     fn valid_hex_datum() -> String {
@@ -793,6 +798,59 @@ mod tests {
         );
 
         assert_eq!(expected_stake_distribution, computed_stake_distribution);
+    }
+
+    #[tokio::test]
+    async fn cli_observer_rejects_a_rollback_even_if_the_tip_returns_to_the_requested_epoch() {
+        let socket = create_temp_dir("cli_stake_rollback").join("node.socket");
+        // The CLI sees epoch 9 on either side of a rollback. The acquired state is in epoch 8.
+        let mut cli = MockCliRunner::new();
+        cli.expect_launch_epoch()
+            .times(2)
+            .returning(|| Ok(r#"{"epoch":9}"#.into()));
+        let observer = CardanoCliChainObserver::new(
+            Box::new(cli),
+            PallasChainObserver::new(&socket, CardanoNetwork::TestNet(10)),
+        );
+        let server = setup_server(socket, 2).await;
+        let client = tokio::spawn(async move {
+            let epoch = observer.get_current_epoch().await.unwrap().unwrap();
+            let stake = observer.get_stake_distribution_for_epoch(epoch).await.unwrap();
+            assert_eq!(Some(epoch), observer.get_current_epoch().await.unwrap());
+            assert_eq!(None, stake);
+        });
+
+        let (server_result, client_result) = tokio::join!(server, client);
+        server_result.unwrap();
+        client_result.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cli_observer_reads_matching_stake_from_one_acquired_state() {
+        let socket = create_temp_dir("cli_stake").join("node.socket");
+        let network = CardanoNetwork::TestNet(10);
+        let runner = CardanoCliRunner::new("unused-cli".into(), socket.clone(), network);
+        let observer = ChainObserverBuilder::new(
+            &ChainObserverType::CardanoCli,
+            &socket,
+            &network,
+            Some(&runner),
+        )
+        .build()
+        .unwrap();
+        let server = setup_server(socket, 3).await;
+        let client = tokio::spawn(async move {
+            observer.get_stake_distribution_for_epoch(Epoch(8)).await.unwrap()
+        });
+
+        let (server_result, client_result) = tokio::join!(server, client);
+        server_result.unwrap();
+        let stake = client_result.unwrap().unwrap();
+        assert_eq!(3, stake.len());
+        assert_eq!(
+            300000000001,
+            stake["pool1qqqqqdk4zhsjuxxd8jyvwncf5eucfskz0xjjj64fdmlgj735lr9"]
+        );
     }
 
     #[tokio::test]

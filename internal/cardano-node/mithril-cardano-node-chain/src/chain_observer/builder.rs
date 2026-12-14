@@ -14,7 +14,7 @@ use super::{CardanoCliChainObserver, CardanoCliRunner, PallasChainObserver};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ChainObserverType {
-    /// Cardano Cli chain observer.
+    /// Cardano CLI observer with Pallas for epoch-bound stake snapshots.
     #[serde(rename = "cardano-cli")]
     CardanoCli,
     /// Pallas chain observer.
@@ -73,6 +73,7 @@ impl ChainObserverBuilder {
                     .as_ref()
                     .ok_or(ChainObserverBuilderError::MissingCardanoCliRunner)?
                     .to_owned(),
+                PallasChainObserver::new(&self.cardano_node_socket_path, self.cardano_network),
             ))),
             ChainObserverType::Pallas => {
                 let observer =
