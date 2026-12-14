@@ -1,6 +1,6 @@
 [package]
 name = "mithril-client"
-version = "0.15.6"
+version = "0.15.7"
 description = "Mithril client library"
 authors = { workspace = true }
 edition = { workspace = true }
@@ -92,7 +92,7 @@ zstd = { version = "0.14.5", optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 mithril-aggregator-discovery = { path = "../internal/mithril-aggregator-discovery", version = "0.3.0" }
-mithril-cardano-node-internal-database = { path = "../internal/cardano-node/mithril-cardano-node-internal-database", version = "0.4.1", optional = true }
+mithril-cardano-node-internal-database = { path = "../internal/cardano-node/mithril-cardano-node-internal-database", version = "0.4.2", optional = true }
 rand = { version = "0.10.4" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
