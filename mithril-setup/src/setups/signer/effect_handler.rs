@@ -1,7 +1,10 @@
 //! Effect handler of the Mithril signer setup
 
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use anyhow::Context;
 use async_trait::async_trait;
 
 use crate::StdResult;
@@ -9,30 +12,49 @@ use crate::discovery::cardano::{CardanoDiscoverer, NodeDiscoverer};
 use crate::guessing::{MithrilNetworksSignerGuesserConfig, SignerGuesserConfig};
 use crate::runner::{EffectHandler, SetupResult};
 use crate::schema::{FieldError, apply_defaults, check_store};
-use crate::setups::signer::{SignerStore, signer_schema};
+use crate::setups::signer::{
+    SIGNER_SETUP_SCRIPT_NAME, SignerStore, signer_schema, signer_setup_script,
+};
 use crate::store::Store;
 
 /// Result shown once the setup script is generated
 pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
     message: "The setup script of the Mithril signer is generated",
-    // Placeholder of the command running the setup script, to update once the script exists
-    command: "./mithril-signer-setup.sh --env-file ./mithril-signer.env",
+    command: "sudo ./mithril-signer-setup.sh",
 };
+
+/// Permissions of the generated setup script: executable by everyone, writable by its owner
+const SIGNER_SETUP_SCRIPT_MODE: u32 = 0o755;
 
 /// Effect handler performing the I/O needed to setup a Mithril signer
 pub struct SignerEffectHandler {
     discoverer: Arc<dyn NodeDiscoverer>,
     guesser: Arc<dyn SignerGuesserConfig>,
+    output_dir: PathBuf,
 }
 
 impl SignerEffectHandler {
     /// Create an effect handler discovering the Cardano node with the given discoverer, and
     /// guessing the signer values with the given guesser
+    ///
+    /// The setup script is written in the current directory, see [Self::with_output_dir].
     pub fn new(discoverer: Arc<dyn NodeDiscoverer>, guesser: Arc<dyn SignerGuesserConfig>) -> Self {
         Self {
             discoverer,
             guesser,
+            output_dir: PathBuf::from("."),
         }
+    }
+
+    /// Write the setup script in the given directory
+    pub fn with_output_dir(mut self, output_dir: &Path) -> Self {
+        self.output_dir = output_dir.to_path_buf();
+        self
+    }
+
+    /// Path of the generated setup script
+    pub fn setup_script_path(&self) -> PathBuf {
+        self.output_dir.join(SIGNER_SETUP_SCRIPT_NAME)
     }
 
     /// Create an effect handler discovering the Cardano node running on the Linux host, and
@@ -70,15 +92,34 @@ impl EffectHandler for SignerEffectHandler {
         check_store(&signer_schema(), &store)
     }
 
-    async fn export_to_artifact(&self, _store: Store) -> StdResult<()> {
-        // The setup script is not generated yet
+    async fn export_to_artifact(&self, store: Store) -> StdResult<()> {
+        let script = signer_setup_script(&store)
+            .with_context(|| "Could not generate the setup script of the Mithril signer")?;
+        let path = self.setup_script_path();
+
+        tokio::fs::write(&path, script)
+            .await
+            .with_context(|| format!("Could not write the setup script '{}'", path.display()))?;
+        // Set after the write: the mode given on creation is reduced by the umask, and the
+        // mode of an existing file is kept
+        tokio::fs::set_permissions(
+            &path,
+            std::fs::Permissions::from_mode(SIGNER_SETUP_SCRIPT_MODE),
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "Could not make the setup script '{}' executable",
+                path.display()
+            )
+        })?;
+
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::sync::Mutex;
 
     use anyhow::anyhow;
@@ -91,6 +132,7 @@ mod tests {
         OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
     };
     use crate::store::{Entry, Origin};
+    use crate::test_dir;
 
     use super::*;
 
@@ -435,8 +477,108 @@ mod tests {
         assert!(result.is_err(), "Expected Err, got {result:?}");
     }
 
+    /// Store discovered and guessed, completed by the user with the missing certificate
+    async fn complete_store() -> Store {
+        let mut store = discovered_and_guessed_store().await;
+        store.set(
+            OPERATIONAL_CERTIFICATE_PATH,
+            "/cardano/keys/node.cert",
+            Origin::User,
+        );
+        store
+    }
+
+    fn file_mode(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn setup_script_is_written_in_the_current_directory_by_default() {
+        assert_eq!(
+            PathBuf::from("./mithril-signer-setup.sh"),
+            SignerEffectHandler::host().setup_script_path()
+        );
+    }
+
+    #[test]
+    fn setup_result_runs_the_generated_script_as_root() {
+        assert_eq!(
+            format!("sudo ./{SIGNER_SETUP_SCRIPT_NAME}"),
+            SIGNER_SETUP_RESULT.command
+        );
+    }
+
     #[tokio::test]
-    async fn save_succeeds() {
-        handler().export_to_artifact(Store::default()).await.unwrap();
+    async fn export_writes_the_executable_setup_script_in_the_output_dir() {
+        let dir = test_dir!();
+        let store = complete_store().await;
+        let handler = handler().with_output_dir(&dir);
+
+        handler.export_to_artifact(store.clone()).await.unwrap();
+
+        let path = dir.join(SIGNER_SETUP_SCRIPT_NAME);
+        assert_eq!(
+            signer_setup_script(&store).unwrap(),
+            std::fs::read_to_string(&path).unwrap()
+        );
+        assert_eq!(0o755, file_mode(&path));
+    }
+
+    #[tokio::test]
+    async fn export_replaces_an_existing_setup_script_and_makes_it_executable() {
+        let dir = test_dir!();
+        let path = dir.join(SIGNER_SETUP_SCRIPT_NAME);
+        std::fs::write(&path, "previous script").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let store = complete_store().await;
+
+        handler()
+            .with_output_dir(&dir)
+            .export_to_artifact(store.clone())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            signer_setup_script(&store).unwrap(),
+            std::fs::read_to_string(&path).unwrap()
+        );
+        assert_eq!(0o755, file_mode(&path));
+    }
+
+    #[tokio::test]
+    async fn export_fails_without_writing_when_a_required_value_is_missing() {
+        let dir = test_dir!();
+
+        let error = handler()
+            .with_output_dir(&dir)
+            .export_to_artifact(discovered_and_guessed_store().await)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            "Could not generate the setup script of the Mithril signer: \
+             The value of 'operational_certificate_path' is required, but it is not set",
+            format!("{error:#}")
+        );
+        assert!(!dir.join(SIGNER_SETUP_SCRIPT_NAME).exists());
+    }
+
+    #[tokio::test]
+    async fn export_fails_when_the_output_dir_does_not_exist() {
+        let dir = test_dir!().join("missing");
+
+        let error = handler()
+            .with_output_dir(&dir)
+            .export_to_artifact(complete_store().await)
+            .await
+            .unwrap_err();
+
+        assert!(
+            format!("{error:#}").starts_with(&format!(
+                "Could not write the setup script '{}'",
+                dir.join(SIGNER_SETUP_SCRIPT_NAME).display()
+            )),
+            "{error:#}"
+        );
     }
 }
