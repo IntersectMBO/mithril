@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use reqwest::StatusCode;
-use slog::debug;
+use slog::info;
 
 use mithril_common::messages::RegisterSignatureMessageHttp;
 
@@ -55,7 +55,7 @@ impl AggregatorQuery for PostRegisterSignatureQuery {
             StatusCode::CREATED | StatusCode::ACCEPTED => Ok(()),
             StatusCode::GONE => {
                 let root_cause = AggregatorHttpClientError::get_root_cause(context.response).await;
-                debug!(
+                info!(
                     context.logger, "Message already certified, expired, or the signed entity type was discontinued";
                     "details" => &root_cause
                 );
