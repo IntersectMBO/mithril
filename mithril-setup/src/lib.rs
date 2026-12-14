@@ -17,3 +17,9 @@ pub use command_context::*;
 pub use commands::*;
 pub use config::*;
 pub use orchestrator::*;
+
+/// Generic error type
+pub type StdError = anyhow::Error;
+
+/// Generic result type
+pub type StdResult<T> = anyhow::Result<T, StdError>;

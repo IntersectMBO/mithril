@@ -5,8 +5,11 @@ use clap::Parser;
 use tracing::info;
 
 use crate::CommandContext;
+use crate::StdResult;
 use crate::runner::{RunOutcome, run};
-use crate::setups::signer::{SIGNER_SETUP_RESULT, SignerEffectHandler, signer_schema};
+use crate::setups::signer::{
+    SIGNER_GUESS_KEYS, SIGNER_SETUP_RESULT, SignerEffectHandler, signer_schema,
+};
 use crate::tui::user_interface::TuiUserInterface;
 
 /// Set up a Mithril signer
@@ -15,16 +18,14 @@ pub struct SignerCommand {}
 
 impl SignerCommand {
     /// Main command execution
-    pub async fn execute(&self, context: CommandContext) -> anyhow::Result<()> {
+    pub async fn execute(&self, context: CommandContext) -> StdResult<()> {
         context.require_unstable("signer", None)?;
         info!("signer command");
 
-        let user_interface = TuiUserInterface::new(signer_schema(), SIGNER_SETUP_RESULT);
+        let user_interface = TuiUserInterface::new(signer_schema(), SIGNER_SETUP_RESULT)
+            .with_guess_keys(&SIGNER_GUESS_KEYS);
 
-        match run(&SignerEffectHandler, &user_interface)
-            .await
-            .map_err(|reason| anyhow!(reason))?
-        {
+        match run(&SignerEffectHandler::host(), &user_interface).await? {
             RunOutcome::Completed => Ok(()),
             RunOutcome::Aborted => Err(anyhow!("Setup aborted by the user")),
         }

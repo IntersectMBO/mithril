@@ -1,7 +1,7 @@
 //! Schema: static description of the configuration values expected by a setup
 
 use crate::rules::FieldRule;
-use crate::store::Store;
+use crate::store::{Origin, Store};
 
 /// Description of a configuration value
 #[derive(Clone)]
@@ -20,6 +20,9 @@ pub struct FieldSpec {
 
     /// Rules the value must follow when set
     pub rules: Vec<FieldRule>,
+
+    /// Value set when no other source gives one, see [apply_defaults]
+    pub default: Option<&'static str>,
 }
 
 /// Whether a configuration value must be set
@@ -92,6 +95,23 @@ pub fn check_store(specs: &[FieldSpec], store: &Store) -> Result<(), Vec<FieldEr
     }
 }
 
+/// Store with the default value of each spec set as an [Origin::Default] value on its key when
+/// unset
+///
+/// The discovered, guessed and user values are kept: a default is the value of last resort.
+pub fn apply_defaults(specs: &[FieldSpec], mut store: Store) -> Store {
+    for spec in specs {
+        let Some(default) = spec.default else {
+            continue;
+        };
+        if store.get(spec.key).is_none() {
+            store.set(spec.key, default, Origin::Default);
+        }
+    }
+
+    store
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -105,6 +125,7 @@ mod tests {
             description: "Description",
             presence,
             rules,
+            default: None,
         }
     }
 
@@ -159,8 +180,6 @@ mod tests {
     }
 
     mod check_store {
-        use crate::store::Origin;
-
         use super::*;
 
         fn specs() -> Vec<FieldSpec> {
@@ -202,6 +221,51 @@ mod tests {
                 ]),
                 check_store(&specs(), &store)
             );
+        }
+    }
+
+    mod apply_defaults {
+        use crate::store::Entry;
+
+        use super::*;
+
+        fn specs() -> Vec<FieldSpec> {
+            vec![
+                FieldSpec {
+                    key: "with_default",
+                    default: Some("default value"),
+                    ..spec(Presence::Required, vec![])
+                },
+                FieldSpec {
+                    key: "without_default",
+                    ..spec(Presence::Required, vec![])
+                },
+            ]
+        }
+
+        #[test]
+        fn sets_the_default_values_on_unset_keys() {
+            let store = apply_defaults(&specs(), Store::default());
+
+            assert_eq!(
+                Some(&Entry {
+                    value: "default value".to_string(),
+                    origin: Origin::Default,
+                }),
+                store.get("with_default")
+            );
+            assert_eq!(None, store.get("without_default"));
+        }
+
+        #[test]
+        fn keeps_the_values_already_set() {
+            for origin in [Origin::Discovered, Origin::Guessed, Origin::User] {
+                let mut store = Store::default();
+                store.set("with_default", "value", origin);
+                let expected = store.clone();
+
+                assert_eq!(expected, apply_defaults(&specs(), store), "for {origin:?}");
+            }
         }
     }
 }

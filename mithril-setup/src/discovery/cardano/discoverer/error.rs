@@ -1,5 +1,6 @@
 //! Errors of the Cardano node discovery
 
+use crate::StdError;
 use crate::discovery::cardano::NodeInstance;
 
 /// Reasons why the Cardano block producer node could not be discovered
@@ -35,5 +36,5 @@ pub enum CardanoDiscoveryError {
 
     /// A probe failed to observe the machine
     #[error("Cardano node discovery failed")]
-    Probe(#[from] anyhow::Error),
+    Probe(#[from] StdError),
 }

@@ -1,6 +1,7 @@
 use anyhow::Context;
 use serde::Deserialize;
 
+use crate::StdResult;
 use crate::guessing::CardanoNetwork;
 
 /// Shelley genesis file (ie: `shelley/genesis.json`), only the keys used by the discovery
@@ -8,12 +9,12 @@ use crate::guessing::CardanoNetwork;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ShelleyGenesisConfiguration {
     /// Magic number of the network
-    pub network_magic: u32,
+    pub network_magic: u64,
 }
 
 impl ShelleyGenesisConfiguration {
     /// Parse the content of a Shelley genesis file
-    pub fn parse(content: &str) -> anyhow::Result<Self> {
+    pub fn parse(content: &str) -> StdResult<Self> {
         serde_json::from_str(content).context("The Shelley genesis is not a valid JSON")
     }
 

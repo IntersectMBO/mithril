@@ -89,6 +89,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Path of the IPC socket of the Cardano node",
             presence: Presence::Required,
             rules: path_rules(),
+            default: None,
         },
         FieldSpec {
             key: DB_DIRECTORY,
@@ -96,6 +97,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Directory of the Cardano node database",
             presence: Presence::Required,
             rules: path_rules(),
+            default: None,
         },
         FieldSpec {
             key: NETWORK,
@@ -103,6 +105,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Name of the Cardano network: mainnet, preprod, preview, devnet or private",
             presence: Presence::Required,
             rules: vec![one_of(NETWORK_NAMES)],
+            default: None,
         },
         FieldSpec {
             key: NETWORK_MAGIC,
@@ -110,6 +113,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Magic number of the Cardano network, for the devnet and private networks",
             presence: Presence::Optional,
             rules: vec![integer_between(0, u64::MAX)],
+            default: None,
         },
         FieldSpec {
             key: KES_SECRET_KEY_PATH,
@@ -117,6 +121,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Path of the Cardano KES secret key file of the pool",
             presence: Presence::Required,
             rules: path_rules(),
+            default: None,
         },
         FieldSpec {
             key: OPERATIONAL_CERTIFICATE_PATH,
@@ -124,6 +129,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Path of the Cardano operational certificate file of the pool",
             presence: Presence::Required,
             rules: path_rules(),
+            default: None,
         },
         // Mithril network
         FieldSpec {
@@ -132,6 +138,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Endpoint of the Mithril aggregator of the network",
             presence: Presence::Required,
             rules: endpoint_rules(),
+            default: None,
         },
         FieldSpec {
             key: RELAY_ENDPOINT,
@@ -139,6 +146,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Endpoint of the Mithril relay sending the signatures to the aggregator",
             presence: Presence::Optional,
             rules: endpoint_rules(),
+            default: None,
         },
         FieldSpec {
             key: ERA_READER_ADAPTER_TYPE,
@@ -146,6 +154,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Type of the era reader adapter: cardano-chain, file, bootstrap or bootstrap-latest",
             presence: Presence::Required,
             rules: vec![one_of(ERA_READER_ADAPTER_TYPES)],
+            default: None,
         },
         FieldSpec {
             key: ERA_READER_ADAPTER_PARAMS,
@@ -153,6 +162,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Parameters of the era reader adapter, as a JSON object",
             presence: Presence::Optional,
             rules: vec![json_object()],
+            default: None,
         },
         FieldSpec {
             key: PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
@@ -160,6 +170,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Configuration of the protocol configuration reader adapter, as a JSON object",
             presence: Presence::Optional,
             rules: vec![json_object()],
+            default: None,
         },
         // Mithril signer
         FieldSpec {
@@ -168,6 +179,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Directory where the signer stores its data",
             presence: Presence::Required,
             rules: path_rules(),
+            default: Some("/opt/mithril/stores"),
         },
         FieldSpec {
             key: STORE_RETENTION_LIMIT,
@@ -175,6 +187,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Maximum number of records kept in the signer stores, no limit if unset",
             presence: Presence::Optional,
             rules: vec![integer_between(1, u64::MAX)],
+            default: None,
         },
         FieldSpec {
             key: RUN_INTERVAL,
@@ -182,6 +195,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Interval between two runtime cycles of the signer, in milliseconds",
             presence: Presence::Required,
             rules: vec![integer_between(1, u64::MAX)],
+            default: None,
         },
         FieldSpec {
             key: ENABLE_METRICS_SERVER,
@@ -189,6 +203,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Whether the signer runs its metrics server (Prometheus endpoint on /metrics): true or false",
             presence: Presence::Required,
             rules: vec![one_of(BOOLEAN_VALUES)],
+            default: Some("true"),
         },
         FieldSpec {
             key: METRICS_SERVER_IP,
@@ -196,6 +211,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "IP address the signer metrics server listens on, 0.0.0.0 if unset",
             presence: Presence::Optional,
             rules: vec![ip_address()],
+            default: Some("0.0.0.0"),
         },
         FieldSpec {
             key: METRICS_SERVER_PORT,
@@ -203,6 +219,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Listening port of the signer metrics server, 9090 if unset",
             presence: Presence::Optional,
             rules: vec![integer_between(1, u16::MAX as u64)],
+            default: None,
         },
     ]
 }

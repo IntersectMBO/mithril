@@ -7,11 +7,10 @@ use crate::guessing::CardanoNetwork;
 /// No source of the repository gives them by network, they are decided here: the production
 /// networks use the values advised by the signer operations guide, the local and private
 /// networks use a shorter run interval for faster cycles.
+///
+/// The values that do not depend on the network are the defaults of the signer schema instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignerRuntimeDefaults {
-    /// Directory of the signer stores (`DATA_STORES_DIRECTORY`)
-    pub data_stores_directory: &'static str,
-
     /// Maximum number of epochs to keep in internal stores (`STORE_RETENTION_LIMIT`)
     pub store_retention_limit: u64,
 
@@ -21,31 +20,26 @@ pub struct SignerRuntimeDefaults {
 
 impl SignerRuntimeDefaults {
     const MAINNET: Self = Self {
-        data_stores_directory: "/opt/mithril/stores",
         store_retention_limit: 5,
         run_interval: 60000,
     };
 
     const PREPROD: Self = Self {
-        data_stores_directory: "/opt/mithril/stores",
         store_retention_limit: 5,
         run_interval: 60000,
     };
 
     const PREVIEW: Self = Self {
-        data_stores_directory: "/opt/mithril/stores",
         store_retention_limit: 5,
         run_interval: 60000,
     };
 
     const DEVNET: Self = Self {
-        data_stores_directory: "/opt/mithril/stores",
         store_retention_limit: 5,
         run_interval: 20000,
     };
 
     const PRIVATE: Self = Self {
-        data_stores_directory: "/opt/mithril/stores",
         store_retention_limit: 5,
         run_interval: 20000,
     };
@@ -73,17 +67,6 @@ mod tests {
         CardanoNetwork::Devnet,
         CardanoNetwork::Private(4),
     ];
-
-    #[test]
-    fn gives_the_data_stores_directory_of_each_network() {
-        for network in ALL_NETWORKS {
-            assert_eq!(
-                "/opt/mithril/stores",
-                SignerRuntimeDefaults::from_cardano_network(network).data_stores_directory,
-                "for {network:?}"
-            );
-        }
-    }
 
     #[test]
     fn gives_the_store_retention_limit_of_each_network() {

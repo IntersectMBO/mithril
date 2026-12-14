@@ -7,6 +7,7 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use async_trait::async_trait;
 
+use crate::StdResult;
 use crate::discovery::cardano::{
     CardanoDiscoverer, CardanoDiscovery, FileProbe, NodeProcess, ProcessOwner, ProcessProbe,
 };
@@ -19,7 +20,7 @@ pub(super) struct FakeProcessProbe {
 
 #[async_trait]
 impl ProcessProbe for FakeProcessProbe {
-    async fn cardano_node_processes(&self) -> anyhow::Result<Vec<NodeProcess>> {
+    async fn cardano_node_processes(&self) -> StdResult<Vec<NodeProcess>> {
         if self.fails {
             return Err(anyhow!("process listing failed"));
         }
@@ -34,7 +35,7 @@ pub(super) struct FakeFileProbe {
 
 #[async_trait]
 impl FileProbe for FakeFileProbe {
-    async fn read_to_string(&self, path: &Path) -> anyhow::Result<String> {
+    async fn read_to_string(&self, path: &Path) -> StdResult<String> {
         self.files
             .get(path)
             .cloned()

@@ -100,6 +100,13 @@ pub enum Mode {
         /// Position of the chosen field in the list of the rows in error
         selected: usize,
     },
+
+    /// Telling the user a message in a popup, ie: why the discovery failed, opened when the
+    /// review starts
+    NoticePopup {
+        /// Message told to the user
+        message: String,
+    },
 }
 
 /// Buttons below the review table
@@ -167,6 +174,7 @@ pub struct ReviewModel {
     specs: Vec<FieldSpec>,
     store: Store,
     errors: Vec<FieldError>,
+    guess_keys: Vec<&'static str>,
     selected: usize,
     mode: Mode,
 }
@@ -178,9 +186,31 @@ impl ReviewModel {
             specs,
             store,
             errors,
+            guess_keys: vec![],
             selected: 0,
             mode: Mode::Navigating,
         }
+    }
+
+    /// End the review as [ReviewOutcome::Edited] when the value of one of the given keys is
+    /// changed, so that the values guessed from it are guessed again
+    pub fn with_guess_keys(mut self, guess_keys: &[&'static str]) -> Self {
+        self.guess_keys = guess_keys.to_vec();
+        self
+    }
+
+    /// Start the review with the given message told in a popup, closed to review the values
+    pub fn with_notice(mut self, message: &str) -> Self {
+        self.mode = Mode::NoticePopup {
+            message: message.to_string(),
+        };
+        self
+    }
+
+    /// Start the review on the given row, or on the last one when it is out of the table
+    pub fn with_selected(mut self, selected: usize) -> Self {
+        self.selected = selected.min(self.specs.len().saturating_sub(1));
+        self
     }
 
     /// Indexes of the rows with an error, in rows order
@@ -214,13 +244,16 @@ impl ReviewModel {
                 self.update_navigating(action);
                 None
             }
-            Mode::Editing { .. } => {
-                self.update_editing(action);
-                None
-            }
+            Mode::Editing { .. } => self.update_editing(action),
             Mode::OnButton(_) => self.update_on_button(action),
             Mode::ErrorsPopup { .. } => {
                 self.update_errors_popup(action);
+                None
+            }
+            Mode::NoticePopup { .. } => {
+                if action == Action::ClosePopup {
+                    self.mode = Mode::Navigating;
+                }
                 None
             }
         }
@@ -273,19 +306,48 @@ impl ReviewModel {
         }
     }
 
-    fn update_editing(&mut self, action: Action) {
+    fn update_editing(&mut self, action: Action) -> Option<ReviewOutcome> {
         let Mode::Editing { buffer, cursor } = &mut self.mode else {
-            return;
+            return None;
         };
 
         match action {
             Action::Save => {
                 let value = std::mem::take(buffer);
-                self.save_selected_value(&value);
+                let changed = self.save_selected_value(&value);
                 self.mode = Mode::Navigating;
+
+                // Other values are guessed from this one: they must be guessed again
+                if changed && self.is_selected_a_guess_key() {
+                    self.demote_the_other_guess_keys();
+                    return Some(ReviewOutcome::Edited(self.store.clone()));
+                }
             }
             Action::Cancel => self.mode = Mode::Navigating,
             action => edit_buffer(buffer, cursor, action),
+        }
+
+        None
+    }
+
+    fn is_selected_a_guess_key(&self) -> bool {
+        self.specs
+            .get(self.selected)
+            .is_some_and(|spec| self.guess_keys.contains(&spec.key))
+    }
+
+    /// Turn the user values of the guess keys other than the selected one into guessed values
+    ///
+    /// The selected key is then the only guess key set by the user: the guess follows the value
+    /// the user changed last, even if the user changed another guess key before.
+    fn demote_the_other_guess_keys(&mut self) {
+        let selected_key = self.specs.get(self.selected).map(|spec| spec.key);
+
+        for key in self.guess_keys.iter().filter(|key| Some(**key) != selected_key) {
+            if let Some(entry) = self.store.get(key).filter(|entry| entry.origin == Origin::User) {
+                let value = entry.value.clone();
+                self.store.set(key, &value, Origin::Guessed);
+            }
         }
     }
 
@@ -302,23 +364,30 @@ impl ReviewModel {
         }
     }
 
-    /// Set (or unset if empty) the value of the selected row and re-check it
-    fn save_selected_value(&mut self, value: &str) {
+    /// Set (or unset if empty) the value of the selected row and re-check it, returns whether the
+    /// value changed
+    ///
+    /// An unchanged value keeps its origin: saving without editing does not make it a user value.
+    fn save_selected_value(&mut self, value: &str) -> bool {
         let Some(spec) = self.specs.get(self.selected) else {
-            return;
+            return false;
         };
+        let new_value = (!value.is_empty()).then_some(value);
+        let changed = self.store.get(spec.key).map(|entry| entry.value.as_str()) != new_value;
 
-        if value.is_empty() {
-            self.store.unset(spec.key);
-        } else {
-            self.store.set(spec.key, value, Origin::User);
+        if changed {
+            match new_value {
+                Some(value) => self.store.set(spec.key, value, Origin::User),
+                None => self.store.unset(spec.key),
+            }
         }
 
         self.errors.retain(|error| error.key != spec.key);
-        let value = self.store.get(spec.key).map(|entry| entry.value.as_str());
-        if let Err(errors) = spec.check(value) {
+        if let Err(errors) = spec.check(new_value) {
             self.errors.extend(errors);
         }
+
+        changed
     }
 
     /// Rows of the table, one per spec in specs order
@@ -431,6 +500,7 @@ mod tests {
             description: "description",
             presence: Presence::Required,
             rules: vec![],
+            default: None,
         }
     }
 
@@ -916,6 +986,28 @@ mod tests {
         }
 
         #[test]
+        fn save_an_unchanged_buffer_keeps_the_origin_of_the_value() {
+            let mut model = editing_port("3000");
+
+            model.update(Action::Save);
+
+            let row = port_row(&model);
+            assert_eq!(Some("3000".to_string()), row.value);
+            assert_eq!(Some(Origin::Discovered), row.origin);
+        }
+
+        #[test]
+        fn save_a_buffer_edited_back_to_its_value_keeps_the_origin_of_the_value() {
+            let mut model = editing_port("3000");
+            model.update(Action::Input('1'));
+            model.update(Action::Backspace);
+
+            model.update(Action::Save);
+
+            assert_eq!(Some(Origin::Discovered), port_row(&model).origin);
+        }
+
+        #[test]
         fn save_an_empty_buffer_unsets_the_value() {
             let mut model = model_with_port(Some("3"));
             model.update(Action::Edit);
@@ -1355,6 +1447,201 @@ mod tests {
             let outcome = model.update(Action::Abort);
 
             assert_eq!(Some(ReviewOutcome::Aborted), outcome);
+        }
+    }
+
+    mod notice_popup {
+        use super::*;
+
+        fn model_with_notice() -> ReviewModel {
+            ReviewModel::new(
+                vec![spec("a", "A"), spec("b", "B")],
+                Store::default(),
+                vec![],
+            )
+            .with_notice("No running Cardano node found")
+        }
+
+        #[test]
+        fn starts_with_the_notice_popup_opened_on_the_given_message() {
+            assert_eq!(
+                &Mode::NoticePopup {
+                    message: "No running Cardano node found".to_string()
+                },
+                model_with_notice().mode()
+            );
+        }
+
+        #[test]
+        fn close_popup_closes_the_notice_and_goes_back_to_the_table() {
+            let mut model = model_with_notice();
+
+            let outcome = model.update(Action::ClosePopup);
+
+            assert_eq!(None, outcome);
+            assert_eq!(&Mode::Navigating, model.mode());
+            assert_eq!(0, model.selected());
+        }
+
+        #[test]
+        fn other_actions_keep_the_notice_opened() {
+            let mut model = model_with_notice();
+
+            for action in [Action::Down, Action::Edit, Action::FocusContinue] {
+                let outcome = model.update(action.clone());
+
+                assert_eq!(None, outcome, "for {action:?}");
+                assert!(
+                    matches!(model.mode(), Mode::NoticePopup { .. }),
+                    "for {action:?}, got {:?}",
+                    model.mode()
+                );
+            }
+            assert_eq!(0, model.selected());
+        }
+
+        #[test]
+        fn abort_ends_the_review_from_the_notice() {
+            let mut model = model_with_notice();
+
+            assert_eq!(Some(ReviewOutcome::Aborted), model.update(Action::Abort));
+        }
+    }
+
+    mod guess_keys {
+        use crate::store::Entry;
+
+        use super::*;
+
+        fn model_guessing_from_network() -> ReviewModel {
+            let mut store = Store::default();
+            store.set("network", "preview", Origin::Discovered);
+            store.set("other", "value", Origin::Discovered);
+            let errors = vec![FieldError::new("aggregator", "Aggregator is required")];
+
+            ReviewModel::new(
+                vec![
+                    spec("network", "Network"),
+                    spec("other", "Other"),
+                    spec("aggregator", "Aggregator"),
+                ],
+                store,
+                errors,
+            )
+            .with_guess_keys(&["network"])
+        }
+
+        /// Replace the value of the selected row with the given one, as a user would: erase the
+        /// current value, type the new one, then save it
+        fn replace(model: &mut ReviewModel, value: &str) -> Option<ReviewOutcome> {
+            model.update(Action::Edit);
+            let Mode::Editing { buffer, .. } = model.mode() else {
+                panic!("Expected the selected row to be edited");
+            };
+            for _ in 0..buffer.chars().count() {
+                model.update(Action::Backspace);
+            }
+            for character in value.chars() {
+                model.update(Action::Input(character));
+            }
+            model.update(Action::Save)
+        }
+
+        fn entry(value: &str, origin: Origin) -> Entry {
+            Entry {
+                value: value.to_string(),
+                origin,
+            }
+        }
+
+        #[test]
+        fn saving_a_changed_guess_key_value_ends_the_review_as_edited_despite_errors() {
+            let mut model = model_guessing_from_network();
+
+            let outcome = replace(&mut model, "preprod");
+
+            let Some(ReviewOutcome::Edited(store)) = outcome else {
+                panic!("Expected Some(Edited), got {outcome:?}");
+            };
+            assert_eq!(
+                Some(entry("preprod", Origin::User)),
+                store.get("network").cloned()
+            );
+        }
+
+        #[test]
+        fn saving_a_changed_guess_key_value_demotes_the_user_values_of_the_other_guess_keys() {
+            let mut store = Store::default();
+            store.set("network", "preview", Origin::Discovered);
+            store.set("magic", "2", Origin::User);
+            store.set("other_guess", "value", Origin::Discovered);
+            store.set("other", "value", Origin::User);
+            let mut model = ReviewModel::new(
+                vec![
+                    spec("network", "Network"),
+                    spec("magic", "Magic"),
+                    spec("other_guess", "Other guess"),
+                    spec("other", "Other"),
+                ],
+                store,
+                vec![],
+            )
+            .with_guess_keys(&["network", "magic", "other_guess"]);
+
+            let outcome = replace(&mut model, "preprod");
+
+            let Some(ReviewOutcome::Edited(store)) = outcome else {
+                panic!("Expected Some(Edited), got {outcome:?}");
+            };
+            let entry_of = |key| store.get(key).cloned().unwrap();
+            assert_eq!(
+                (
+                    entry("preprod", Origin::User),
+                    entry("2", Origin::Guessed),
+                    entry("value", Origin::Discovered),
+                    entry("value", Origin::User),
+                ),
+                (
+                    entry_of("network"),
+                    entry_of("magic"),
+                    entry_of("other_guess"),
+                    entry_of("other"),
+                )
+            );
+        }
+
+        #[test]
+        fn saving_an_unchanged_guess_key_value_keeps_reviewing() {
+            let mut model = model_guessing_from_network();
+
+            let outcome = replace(&mut model, "preview");
+
+            assert_eq!(None, outcome);
+            assert_eq!(&Mode::Navigating, model.mode());
+        }
+
+        #[test]
+        fn saving_another_value_keeps_reviewing() {
+            let mut model = model_guessing_from_network();
+            model.update(Action::Down);
+
+            let outcome = replace(&mut model, "new value");
+
+            assert_eq!(None, outcome);
+        }
+
+        #[test]
+        fn starts_on_the_given_row() {
+            let model = model_guessing_from_network().with_selected(1);
+
+            assert_eq!(1, model.selected());
+        }
+
+        #[test]
+        fn starts_on_the_last_row_when_the_given_one_is_out_of_the_table() {
+            let model = model_guessing_from_network().with_selected(10);
+
+            assert_eq!(2, model.selected());
         }
     }
 }
