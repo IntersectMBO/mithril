@@ -141,7 +141,8 @@ mod handlers {
                     .increment(&[METRICS_HTTP_ORIGIN]);
 
                 match registration_status {
-                    SignatureRegistrationStatus::Registered => {
+                    SignatureRegistrationStatus::Registered
+                    | SignatureRegistrationStatus::AlreadyIncluded => {
                         Ok(reply::empty(StatusCode::CREATED))
                     }
                     SignatureRegistrationStatus::Buffered => Ok(reply::empty(StatusCode::ACCEPTED)),
@@ -432,6 +433,43 @@ mod tests {
         mock_certifier_service
             .expect_register_single_signature()
             .return_once(move |_, _| Ok(SignatureRegistrationStatus::Registered));
+        let mut dependency_manager = initialize_dependencies!().await;
+        dependency_manager.certifier_service = Arc::new(mock_certifier_service);
+        dependency_manager.single_signer_authenticator =
+            Arc::new(SingleSignatureAuthenticator::new_that_authenticate_everything());
+
+        let message = RegisterSignatureMessageHttp::dummy();
+
+        let method = Method::POST.as_str();
+        let path = "/register-signatures";
+
+        let response = request()
+            .method(method)
+            .path(path)
+            .json(&message)
+            .reply(&setup_router(RouterState::new_with_dummy_config(Arc::new(
+                dependency_manager,
+            ))))
+            .await;
+
+        APISpec::verify_conformity(
+            APISpec::get_default_spec_file_from(crate::http_server::API_SPEC_LOCATION),
+            method,
+            path,
+            "application/json",
+            &message,
+            &response,
+            &StatusCode::CREATED,
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_register_signatures_post_ok_201_when_signature_already_included_in_certificate() {
+        let mut mock_certifier_service = MockCertifierService::new();
+        mock_certifier_service
+            .expect_register_single_signature()
+            .return_once(move |_, _| Ok(SignatureRegistrationStatus::AlreadyIncluded));
         let mut dependency_manager = initialize_dependencies!().await;
         dependency_manager.certifier_service = Arc::new(mock_certifier_service);
         dependency_manager.single_signer_authenticator =

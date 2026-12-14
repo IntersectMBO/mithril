@@ -131,6 +131,16 @@ impl CertifierService for MithrilCertifierService {
             })?;
 
         if open_message.is_certified {
+            if open_message.contains_signature_from(&signature.party_id) {
+                debug!(
+                    self.logger,
+                    "register_single_signature: open message {signed_entity_type:?} is already certified with a single signature of this party.";
+                    "party_id" => &signature.party_id
+                );
+
+                return Ok(SignatureRegistrationStatus::AlreadyIncluded);
+            }
+
             warn!(
                 self.logger,
                 "register_single_signature: open message {signed_entity_type:?} is already certified, cannot register single signature.";
@@ -741,10 +751,65 @@ mod tests {
                 signatures.push(signature);
             }
         }
-        certifier_service
+        let err = certifier_service
             .register_single_signature(&signed_entity_type, &signatures[0])
             .await
             .expect_err("register_single_signature should fail");
+
+        assert!(
+            matches!(
+                err.downcast_ref::<CertifierServiceError>(),
+                Some(CertifierServiceError::AlreadyCertified(..))
+            ),
+            "Expected CertifierServiceError::AlreadyCertified, got: '{err:?}'"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_return_already_included_when_registering_again_a_single_signature_of_a_certified_open_message()
+     {
+        let beacon = CardanoDbBeacon::new(3, 1);
+        let signed_entity_type = SignedEntityType::CardanoDatabase(beacon.clone());
+        let protocol_message = ProtocolMessage::new();
+        let fixture = MithrilFixtureBuilder::default()
+            .with_signers(1)
+            .build_at_epoch(beacon.epoch);
+        let certifier_service = setup_certifier_service(temp_dir!(), &fixture, beacon.epoch).await;
+        certifier_service
+            .create_open_message(&signed_entity_type, &protocol_message)
+            .await
+            .unwrap();
+
+        let mut signatures = Vec::new();
+        for signer_fixture in fixture.signers_fixture() {
+            if let Some(signature) = signer_fixture.sign(&protocol_message) {
+                signatures.push(signature);
+            }
+        }
+        certifier_service
+            .register_single_signature(&signed_entity_type, &signatures[0])
+            .await
+            .unwrap();
+
+        let mut open_message = certifier_service
+            .open_message_repository
+            .get_open_message(&signed_entity_type)
+            .await
+            .unwrap()
+            .unwrap();
+        open_message.is_certified = true;
+        certifier_service
+            .open_message_repository
+            .update_open_message(&open_message)
+            .await
+            .unwrap();
+
+        let status = certifier_service
+            .register_single_signature(&signed_entity_type, &signatures[0])
+            .await
+            .unwrap();
+
+        assert_eq!(SignatureRegistrationStatus::AlreadyIncluded, status);
     }
 
     #[tokio::test]

@@ -49,6 +49,10 @@ pub enum SignatureRegistrationStatus {
 
     /// The signature was buffered, it will be used later.
     Buffered,
+
+    /// The open message is already certified and a signature of the same party was included in
+    /// its certificate.
+    AlreadyIncluded,
 }
 
 /// ## CertifierService
