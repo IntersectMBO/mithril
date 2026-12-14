@@ -210,6 +210,9 @@ inputs:
   mithril_aggregator_cardano_transactions_database_connection_pool_size:
     description: Mithril aggregator cardano transactions database connection pool size.
     required: true
+  mithril_aggregator_minimum_signing_window_ms:
+    description: Mithril aggregator minimum time in ms given to the signers to send their signatures before a certificate creation is attempted (0 for no minimum).
+    required: true
   mithril_aggregator_leader_aggregator_endpoint:
     description: Mithril aggregator leader aggregator endpoint to follow.
     required: false
@@ -377,6 +380,7 @@ runs:
           mithril_aggregator_cardano_blocks_transactions_database_connection_pool_size = "${{ inputs.mithril_aggregator_cardano_blocks_transactions_database_connection_pool_size }}"
           mithril_aggregator_cardano_transactions_prover_cache_pool_size               = "${{ inputs.mithril_aggregator_cardano_transactions_prover_cache_pool_size }}"
           mithril_aggregator_cardano_transactions_database_connection_pool_size        = "${{ inputs.mithril_aggregator_cardano_transactions_database_connection_pool_size }}"
+          mithril_aggregator_minimum_signing_window_ms                                 = "${{ inputs.mithril_aggregator_minimum_signing_window_ms }}"
           mithril_aggregator_leader_aggregator_endpoint                                = "${{ inputs.mithril_aggregator_leader_aggregator_endpoint }}"
           mithril_aggregator_certificate_chain_aggregator_endpoint                     = "${{ inputs.mithril_aggregator_certificate_chain_aggregator_endpoint }}"
           mithril_aggregator_ancillary_signer_type                                     = "${{ inputs.mithril_aggregator_ancillary_signer_type }}"
