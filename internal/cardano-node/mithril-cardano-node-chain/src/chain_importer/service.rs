@@ -213,6 +213,10 @@ mod tests {
                 Ok(None)
             }
 
+            async fn mark_empty_legacy_block_range(&self, _: BlockRange) -> StdResult<()> {
+                Ok(())
+            }
+
             async fn store_blocks_and_transactions(
                 &self,
                 _: Vec<CardanoBlockWithTransactions>,

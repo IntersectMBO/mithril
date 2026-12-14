@@ -64,8 +64,11 @@ impl ChainDataStore for SignerCardanoChainDataRepository {
     }
 
     async fn get_highest_legacy_block_range(&self) -> StdResult<Option<BlockRange>> {
-        let record = self.inner.retrieve_highest_legacy_block_range_root().await?;
-        Ok(record.map(|record| record.range))
+        self.inner.last_completed_legacy_range()
+    }
+
+    async fn mark_empty_legacy_block_range(&self, range: BlockRange) -> StdResult<()> {
+        self.inner.mark_empty_legacy_block_range(range)
     }
 
     async fn store_blocks_and_transactions(
@@ -246,6 +249,87 @@ mod tests {
         assert_eq!(
             Some(BlockRange::from_block_number(BlockNumber(15))),
             repository.get_highest_block_range().await.unwrap(),
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_legacy_ranges_survive_a_restart_and_are_recomputed_after_rollback() {
+        let temp_db = temp_dir_create!().join("test.db");
+        let open = || {
+            let pool = cardano_tx_db_connection_builder(&temp_db).build_pool(1).unwrap();
+            let repository = Arc::new(SignerCardanoChainDataRepository::new(Arc::new(pool)));
+            let importer = CardanoChainDataImporter::new(
+                Arc::new(DumbBlockScanner::new()),
+                repository.clone(),
+                TestLogger::stdout(),
+            );
+            (repository, importer)
+        };
+        let block = |n, transactions| {
+            CardanoBlockWithTransactions::new(
+                format!("{n:064x}"),
+                BlockNumber(n),
+                SlotNumber(n),
+                transactions,
+            )
+        };
+        let beacon = BlockNumber(45);
+        let last_range = Some(BlockRange::from_block_number(BlockNumber(30)));
+        {
+            let (repository, importer) = open();
+            repository
+                .store_blocks_and_transactions(vec![
+                    block(10, vec!["tx-10".to_string()]),
+                    block(20, vec![]),
+                    block(45, vec![]),
+                ])
+                .await
+                .unwrap();
+            importer.import_block_range_roots(beacon).await.unwrap();
+        }
+
+        let (repository, importer) = open();
+        assert_eq!(
+            last_range,
+            repository.get_highest_legacy_block_range().await.unwrap()
+        );
+        importer.import_block_range_roots(beacon).await.unwrap();
+        assert_eq!(
+            1,
+            repository
+                .retrieve_legacy_block_range_roots_up_to(beacon)
+                .await
+                .unwrap()
+                .count()
+        );
+
+        repository
+            .remove_rolled_chain_data_and_block_range(SlotNumber(20))
+            .await
+            .unwrap();
+        assert_eq!(
+            Some(BlockRange::from_block_number(BlockNumber(0))),
+            repository.get_highest_legacy_block_range().await.unwrap()
+        );
+        repository
+            .store_blocks_and_transactions(vec![
+                block(23, vec!["tx-23".to_string()]),
+                block(45, vec![]),
+            ])
+            .await
+            .unwrap();
+        importer.import_block_range_roots(beacon).await.unwrap();
+        assert_eq!(
+            last_range,
+            repository.get_highest_legacy_block_range().await.unwrap()
+        );
+        assert_eq!(
+            2,
+            repository
+                .retrieve_legacy_block_range_roots_up_to(beacon)
+                .await
+                .unwrap()
+                .count()
         );
     }
 
