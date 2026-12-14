@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 
+use crate::StdResult;
+
 /// A running `cardano-node` process
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeProcess {
@@ -40,12 +42,12 @@ pub struct ProcessOwner {
 #[async_trait]
 pub trait ProcessProbe: Send + Sync {
     /// Returns the `cardano-node` processes currently running
-    async fn cardano_node_processes(&self) -> anyhow::Result<Vec<NodeProcess>>;
+    async fn cardano_node_processes(&self) -> StdResult<Vec<NodeProcess>>;
 }
 
 /// Reads the files of the Cardano node
 #[async_trait]
 pub trait FileProbe: Send + Sync {
     /// Returns the content of the given file
-    async fn read_to_string(&self, path: &Path) -> anyhow::Result<String>;
+    async fn read_to_string(&self, path: &Path) -> StdResult<String>;
 }

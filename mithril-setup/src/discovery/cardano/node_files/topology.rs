@@ -1,6 +1,8 @@
 use anyhow::Context;
 use serde::Deserialize;
 
+use crate::StdResult;
+
 /// Node topology file (the file given by `--topology`), only the keys used by the discovery
 ///
 /// Both the P2P format (`localRoots`) and the legacy format (`Producers`) are supported.
@@ -59,7 +61,7 @@ pub struct Peer {
 
 impl TopologyConfiguration {
     /// Parse the content of a node topology file
-    pub fn parse(content: &str) -> anyhow::Result<Self> {
+    pub fn parse(content: &str) -> StdResult<Self> {
         serde_json::from_str(content).context("The node topology is not a valid JSON")
     }
 

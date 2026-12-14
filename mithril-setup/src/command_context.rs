@@ -1,5 +1,7 @@
 use anyhow::anyhow;
 
+use crate::StdResult;
+
 /// Context for the command execution
 pub struct CommandContext {
     unstable_enabled: bool,
@@ -30,7 +32,7 @@ impl CommandContext {
         &self,
         sub_command: &str,
         command_example: Option<&str>,
-    ) -> anyhow::Result<()> {
+    ) -> StdResult<()> {
         if self.is_unstable_enabled() {
             Ok(())
         } else {

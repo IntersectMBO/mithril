@@ -2,8 +2,10 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use anyhow::Context;
 use async_trait::async_trait;
 
+use crate::StdResult;
 use crate::runner::{ReviewOutcome, SetupResult, UserInterface};
 use crate::schema::{FieldError, FieldSpec};
 use crate::store::Store;
@@ -57,7 +59,7 @@ impl UserInterface for TuiUserInterface {
         store: Store,
         errors: Vec<FieldError>,
         notice: Option<String>,
-    ) -> Result<ReviewOutcome, String> {
+    ) -> StdResult<ReviewOutcome> {
         let last_selected = *lock(&self.last_selected);
         let mut model = ReviewModel::new(self.specs.clone(), store, errors)
             .with_guess_keys(&self.guess_keys)
@@ -80,15 +82,15 @@ impl UserInterface for TuiUserInterface {
             Ok::<_, std::io::Error>((session, outcome, selected))
         })
         .await
-        .map_err(|error| format!("Review task failed: {error}"))?
-        .map_err(|error| format!("Review failed: {error}"))?;
+        .context("Review task failed")?
+        .context("Review failed")?;
         *lock(&self.session) = Some(session);
         *lock(&self.last_selected) = selected;
 
         Ok(outcome)
     }
 
-    async fn show_result(&self) -> Result<(), String> {
+    async fn show_result(&self) -> StdResult<()> {
         // Leave the review terminal: the result screen does not capture the mouse, so that the
         // command can be selected
         drop(lock(&self.session).take());
@@ -96,7 +98,7 @@ impl UserInterface for TuiUserInterface {
 
         tokio::task::spawn_blocking(move || terminal::show_result(setup_result))
             .await
-            .map_err(|error| format!("Result task failed: {error}"))?
-            .map_err(|error| format!("Result display failed: {error}"))
+            .context("Result task failed")?
+            .context("Result display failed")
     }
 }

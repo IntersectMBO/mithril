@@ -6,6 +6,7 @@ use anyhow::Context;
 use async_trait::async_trait;
 use tokio::fs;
 
+use crate::StdResult;
 use crate::discovery::cardano::FileProbe;
 
 /// Reads the files of the Cardano node from the host filesystem
@@ -14,7 +15,7 @@ pub struct HostFileProbe;
 
 #[async_trait]
 impl FileProbe for HostFileProbe {
-    async fn read_to_string(&self, path: &Path) -> anyhow::Result<String> {
+    async fn read_to_string(&self, path: &Path) -> StdResult<String> {
         fs::read_to_string(path)
             .await
             .with_context(|| format!("Could not read the file '{}'", path.display()))

@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use tokio::fs;
 use tracing::{debug, warn};
 
+use crate::StdResult;
 use crate::discovery::cardano::{NodeProcess, ProcessOwner, ProcessProbe};
 
 /// Lists the `cardano-node` processes from `/proc`, resolving their user from `/etc/passwd`
@@ -34,7 +35,7 @@ impl Default for ProcfsProcessProbe {
 
 #[async_trait]
 impl ProcessProbe for ProcfsProcessProbe {
-    async fn cardano_node_processes(&self) -> anyhow::Result<Vec<NodeProcess>> {
+    async fn cardano_node_processes(&self) -> StdResult<Vec<NodeProcess>> {
         let users = self.read_users().await;
         let mut entries = fs::read_dir(&self.proc_root).await.with_context(|| {
             format!(

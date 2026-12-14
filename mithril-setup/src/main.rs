@@ -15,6 +15,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use mithril_doc::{Documenter, StructDoc};
 
 use mithril_setup::CommandContext;
+use mithril_setup::StdResult;
 use mithril_setup::signer::SignerCommand;
 
 enum LogOutputType {
@@ -23,7 +24,7 @@ enum LogOutputType {
 }
 
 impl LogOutputType {
-    fn get_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
+    fn get_writer(&self) -> StdResult<Box<dyn Write + Send>> {
         let writer: Box<dyn Write + Send> = match self {
             LogOutputType::StdErr => Box::new(std::io::stderr()),
             LogOutputType::File(filepath) => Box::new(
@@ -76,7 +77,7 @@ pub struct Args {
 }
 
 impl Args {
-    pub async fn execute(&self) -> anyhow::Result<()> {
+    pub async fn execute(&self) -> StdResult<()> {
         self.print_and_log_version();
         debug!(run_mode = %self.run_mode, "Run mode");
 
@@ -116,7 +117,7 @@ impl Args {
     }
 
     /// Install the global subscriber writing the logs to stderr or to the log output file
-    fn init_logging(&self) -> anyhow::Result<()> {
+    fn init_logging(&self) -> StdResult<()> {
         let log_output_type = self.get_log_output_type();
         let writer = Mutex::new(log_output_type.get_writer()?);
         // Colors are only meant for a terminal
@@ -154,7 +155,7 @@ enum SetupCommands {
 }
 
 impl SetupCommands {
-    pub async fn execute(&self, context: CommandContext) -> anyhow::Result<()> {
+    pub async fn execute(&self, context: CommandContext) -> StdResult<()> {
         match self {
             Self::Signer(cmd) => cmd.execute(context).await,
         }
@@ -162,7 +163,7 @@ impl SetupCommands {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> StdResult<()> {
     // Load args
     let args = Args::parse();
     args.init_logging()?;

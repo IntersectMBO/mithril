@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use crate::StdResult;
 use crate::discovery::cardano::{CardanoDiscoverer, NodeDiscoverer};
 use crate::guessing::{MithrilNetworksSignerGuesserConfig, SignerGuesserConfig};
 use crate::runner::{EffectHandler, SetupResult};
@@ -46,15 +47,13 @@ impl SignerEffectHandler {
 
 #[async_trait]
 impl EffectHandler for SignerEffectHandler {
-    async fn discover(&self) -> Result<Store, String> {
-        self.discoverer
-            .discover()
-            .await
-            .map(|discovery| discovery.discovered_store())
-            .map_err(|error| format!("{:#}", anyhow::Error::from(error)))
+    async fn discover(&self) -> StdResult<Store> {
+        let discovery = self.discoverer.discover().await?;
+
+        Ok(discovery.discovered_store())
     }
 
-    async fn guess(&self, store: Store) -> Result<Store, String> {
+    async fn guess(&self, store: Store) -> StdResult<Store> {
         let store = store.link_network();
         let store = match store.get_network() {
             Some(network) => store.apply_guess(&self.guesser.guess(network)),
@@ -71,7 +70,7 @@ impl EffectHandler for SignerEffectHandler {
         check_store(&signer_schema(), &store)
     }
 
-    async fn export_to_artifact(&self, _store: Store) -> Result<(), String> {
+    async fn export_to_artifact(&self, _store: Store) -> StdResult<()> {
         // The setup script is not generated yet
         Ok(())
     }
@@ -220,9 +219,9 @@ mod tests {
     async fn discover_fails_with_the_discovery_error_reason() {
         let handler = handler_discovering(|| Err(CardanoDiscoveryError::NoCardanoNode));
 
-        let result = handler.discover().await;
+        let error = handler.discover().await.unwrap_err();
 
-        assert_eq!(Err("No running Cardano node found".to_string()), result);
+        assert_eq!("No running Cardano node found", format!("{error:#}"));
     }
 
     #[tokio::test]
@@ -233,11 +232,11 @@ mod tests {
             )))
         });
 
-        let result = handler.discover().await;
+        let error = handler.discover().await.unwrap_err();
 
         assert_eq!(
-            Err("Cardano node discovery failed: process listing failed".to_string()),
-            result
+            "Cardano node discovery failed: process listing failed",
+            format!("{error:#}")
         );
     }
 
@@ -437,8 +436,6 @@ mod tests {
 
     #[tokio::test]
     async fn save_succeeds() {
-        let result = handler().export_to_artifact(Store::default()).await;
-
-        assert_eq!(Ok(()), result);
+        handler().export_to_artifact(Store::default()).await.unwrap();
     }
 }

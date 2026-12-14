@@ -12,6 +12,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tracing::{debug, info};
 
+use crate::StdResult;
 use crate::discovery::cardano::command_line::NodeCommandLine;
 use crate::discovery::cardano::host::{HostFileProbe, ProcfsProcessProbe};
 use crate::discovery::cardano::{
@@ -49,7 +50,7 @@ impl CardanoDiscoverer {
     }
 
     /// Detect the Cardano node instances running as host processes
-    pub async fn detect_nodes(&self) -> anyhow::Result<Vec<NodeInstance>> {
+    pub async fn detect_nodes(&self) -> StdResult<Vec<NodeInstance>> {
         let nodes = self.detect().await?;
 
         Ok(nodes.into_iter().map(|node| node.instance).collect())
@@ -106,7 +107,7 @@ impl CardanoDiscoverer {
         })
     }
 
-    async fn detect(&self) -> anyhow::Result<Vec<DetectedNode>> {
+    async fn detect(&self) -> StdResult<Vec<DetectedNode>> {
         let processes = self.processes.cardano_node_processes().await?;
         debug!(count = processes.len(), "Cardano node processes detected");
 

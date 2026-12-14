@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{Context, anyhow};
 
 use super::networks_json::{CardanoNetworkEntry, MithrilNetworkEntry, ReaderAdapterEntry};
+use crate::StdResult;
 use crate::guessing::CardanoNetwork;
 
 /// `networks.json` and the readers configuration, embedded by the build script
@@ -134,7 +135,7 @@ impl MithrilNetworks {
     pub fn parse(
         networks_json: &str,
         readers_configuration: &HashMap<String, ReadersConfiguration>,
-    ) -> anyhow::Result<Self> {
+    ) -> StdResult<Self> {
         let entries: BTreeMap<String, CardanoNetworkEntry> = serde_json::from_str(networks_json)
             .context("The Mithril networks file is not a valid JSON")?;
 
@@ -150,7 +151,7 @@ impl MithrilNetworks {
                     let configuration = readers_configuration.get(&name);
                     entry.resolve(name, configuration)
                 })
-                .collect::<anyhow::Result<Vec<_>>>()
+                .collect::<StdResult<Vec<_>>>()
                 .with_context(|| {
                     format!(
                         "Invalid Mithril networks for the '{cardano_network_name}' Cardano network"
@@ -192,7 +193,7 @@ impl MithrilNetworkEntry {
         self,
         name: String,
         readers_configuration: Option<&ReadersConfiguration>,
-    ) -> anyhow::Result<MithrilNetwork> {
+    ) -> StdResult<MithrilNetwork> {
         let era_reader = self
             .era_reader
             .map(|reader| {
@@ -227,7 +228,7 @@ impl MithrilNetworkEntry {
 }
 
 impl ReaderAdapterEntry {
-    fn resolve(self, configuration: Option<&ReaderConfiguration>) -> anyhow::Result<ReaderAdapter> {
+    fn resolve(self, configuration: Option<&ReaderConfiguration>) -> StdResult<ReaderAdapter> {
         let configuration = configuration.ok_or_else(|| anyhow!("No configuration given"))?;
 
         Ok(ReaderAdapter {

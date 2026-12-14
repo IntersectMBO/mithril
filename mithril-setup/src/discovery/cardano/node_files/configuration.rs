@@ -4,6 +4,8 @@ use anyhow::Context;
 use config::{Config, File, FileFormat};
 use serde::Deserialize;
 
+use crate::StdResult;
+
 /// Node configuration file (ie: `configuration.yml`), only the keys used by the discovery
 ///
 /// The file is either in JSON or in YAML, whatever its name.
@@ -16,7 +18,7 @@ pub(crate) struct CardanoConfiguration {
 
 impl CardanoConfiguration {
     /// Parse the content of a node configuration file, in JSON or in YAML
-    pub fn parse(content: &str) -> anyhow::Result<Self> {
+    pub fn parse(content: &str) -> StdResult<Self> {
         if let Ok(configuration) = serde_json::from_str(content) {
             return Ok(configuration);
         }
