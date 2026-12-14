@@ -9,7 +9,7 @@ use crate::discovery::cardano::{CardanoDiscoverer, NodeDiscoverer};
 use crate::guessing::{MithrilNetworksSignerGuesserConfig, SignerGuesserConfig};
 use crate::runner::{EffectHandler, SetupResult};
 use crate::schema::{FieldError, apply_defaults, check_store};
-use crate::setups::signer::signer_schema;
+use crate::setups::signer::{SignerStore, signer_schema};
 use crate::store::Store;
 
 /// Result shown once the setup script is generated
@@ -50,12 +50,12 @@ impl EffectHandler for SignerEffectHandler {
     async fn discover(&self) -> StdResult<Store> {
         let discovery = self.discoverer.discover().await?;
 
-        Ok(discovery.discovered_store())
+        Ok(Store::from_discovery(&discovery))
     }
 
     async fn guess(&self, store: Store) -> StdResult<Store> {
         let store = store.link_network();
-        let store = match store.get_network() {
+        let store = match store.network_from_store() {
             Some(network) => store.apply_guess(&self.guesser.guess(network)),
             // Without a Cardano network, nothing can be guessed: the review asks for the values,
             // without those guessed for a previous network

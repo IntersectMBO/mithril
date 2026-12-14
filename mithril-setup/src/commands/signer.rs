@@ -8,12 +8,9 @@ use crate::CommandContext;
 use crate::StdResult;
 use crate::runner::{RunOutcome, run};
 use crate::setups::signer::{
-    NETWORK, NETWORK_MAGIC, SIGNER_SETUP_RESULT, SignerEffectHandler, signer_schema,
+    SIGNER_GUESS_KEYS, SIGNER_SETUP_RESULT, SignerEffectHandler, signer_schema,
 };
 use crate::tui::user_interface::TuiUserInterface;
-
-/// Keys of the store values the signer values are guessed from: the Cardano network
-pub const SIGNER_GUESS_KEYS: [&str; 2] = [NETWORK, NETWORK_MAGIC];
 
 /// Set up a Mithril signer
 #[derive(Parser, Debug, Clone)]
