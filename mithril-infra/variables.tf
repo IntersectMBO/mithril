@@ -351,6 +351,12 @@ variable "mithril_aggregator_cardano_transactions_database_connection_pool_size"
   default     = 10
 }
 
+variable "mithril_aggregator_minimum_signing_window_ms" {
+  type        = number
+  description = "Minimum time in ms given to the signers to send their signatures before a certificate creation is attempted (0 for no minimum)"
+  default     = 0
+}
+
 variable "mithril_aggregator_cdn_cname" {
   type        = string
   description = "The CNAME field used for the mithril aggregator CDN"
