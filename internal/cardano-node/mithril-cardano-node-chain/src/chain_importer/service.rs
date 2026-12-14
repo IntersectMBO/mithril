@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use async_trait::async_trait;
 use slog::Logger;
-use tokio::{runtime::Handle, task};
+use tokio::{runtime::Handle, sync::Mutex, task};
 
 use mithril_common::StdResult;
 use mithril_common::entities::BlockNumber;
@@ -18,6 +18,8 @@ use crate::chain_scanner::BlockScanner;
 /// for Mithril certificate generation and proof verification.
 #[derive(Clone)]
 pub struct CardanoChainDataImporter {
+    // Signing and preloading share the same importer, including across clones.
+    import_lock: Arc<Mutex<()>>,
     blocks_transactions_importer: BlocksTransactionsImporter,
     block_ranges_importer: BlockRangeImporter,
     transaction_store: Arc<dyn ChainDataStore>,
@@ -32,6 +34,7 @@ impl CardanoChainDataImporter {
     ) -> Self {
         let logger = logger.new_with_component_name::<Self>();
         Self {
+            import_lock: Arc::default(),
             blocks_transactions_importer: BlocksTransactionsImporter::new(
                 block_scanner,
                 transaction_store.clone(),
@@ -44,30 +47,52 @@ impl CardanoChainDataImporter {
             transaction_store,
         }
     }
+
+    async fn run(&self, up_to_beacon: BlockNumber, roots_only: bool) -> StdResult<()> {
+        let importer = self.clone();
+        let guard = self.import_lock.clone().lock_owned().await;
+        task::spawn_blocking(move || {
+            // The worker can outlive a cancelled caller. Keep the lock until its writes finish.
+            let _guard = guard;
+            Handle::current().block_on(async move {
+                if !roots_only {
+                    importer.blocks_transactions_importer.run(up_to_beacon).await?;
+                    importer.transaction_store.optimize().await?;
+                }
+
+                // A rollback can invalidate the chunk importer's earlier check.
+                let tip = importer.transaction_store.get_highest_beacon().await?;
+                if roots_only {
+                    ensure!(
+                        tip.as_ref().is_some_and(|point| point.block_number >= up_to_beacon),
+                        "Stored blocks no longer cover beacon {up_to_beacon}"
+                    );
+                }
+                if let Some(point) = tip {
+                    importer
+                        .block_ranges_importer
+                        .run_all(up_to_beacon.min(point.block_number))
+                        .await?;
+                }
+                if !roots_only {
+                    importer.transaction_store.optimize().await?;
+                }
+                Ok(())
+            })
+        })
+        .await
+        .context("ChainDataImporter - worker thread crashed")?
+    }
 }
 
 #[async_trait]
 impl ChainDataImporter for CardanoChainDataImporter {
     async fn import(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
-        let importer = self.clone();
-        task::spawn_blocking(move || {
-            Handle::current().block_on(async move {
-                importer.blocks_transactions_importer.run(up_to_beacon).await?;
-                importer.transaction_store.optimize().await?;
-                importer.block_ranges_importer.run_all(up_to_beacon).await?;
-                importer.transaction_store.optimize().await?;
-                Ok(())
-            })
-        })
-        .await
-        .with_context(|| "ChainDataImporter - worker thread crashed")?
+        self.run(up_to_beacon, false).await
     }
 
     async fn import_block_range_roots(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
-        let importer = self.block_ranges_importer.clone();
-        task::spawn_blocking(move || Handle::current().block_on(importer.run_all(up_to_beacon)))
-            .await
-            .context("BlockRangeImporter - worker thread crashed")?
+        self.run(up_to_beacon, true).await
     }
 }
 
@@ -85,9 +110,45 @@ mod tests {
     };
 
     use crate::test::TestLogger;
-    use crate::test::double::DumbBlockScanner;
+    use crate::test::double::{DumbBlockScanner, InMemoryChainDataStore};
 
     use super::*;
+
+    #[tokio::test]
+    async fn recovery_rechecks_stored_blocks_after_a_concurrent_rollback() {
+        let blocks = [10, 29].map(|n| {
+            CardanoBlockWithTransactions::new(
+                format!("{n:064x}"),
+                BlockNumber(n),
+                SlotNumber(n),
+                vec![format!("tx-{n}")],
+            )
+        });
+        let store = Arc::new(
+            InMemoryChainDataStore::builder()
+                .with_blocks_and_transactions(&blocks)
+                .build(),
+        );
+        let scanner = DumbBlockScanner::new().backward(ChainPoint::new(
+            SlotNumber(10),
+            BlockNumber(10),
+            format!("{:064x}", 10),
+        ));
+        let preloader =
+            CardanoChainDataImporter::new(Arc::new(scanner), store.clone(), TestLogger::stdout());
+        let signer = preloader.clone();
+
+        // Queue recovery behind an import that rolls back before reaching its target.
+        let (import, recovery) = tokio::join!(
+            biased;
+            preloader.import(BlockNumber(30)),
+            signer.import_block_range_roots(BlockNumber(29)),
+        );
+        import.unwrap();
+        assert!(recovery.unwrap_err().to_string().contains("no longer cover beacon"));
+        assert!(store.get_all_block_range_root().await.is_empty());
+        assert!(store.get_all_legacy_block_range_root().await.is_empty());
+    }
 
     #[tokio::test]
     async fn test_import_is_non_blocking() {
