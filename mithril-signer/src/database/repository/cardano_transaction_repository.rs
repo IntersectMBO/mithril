@@ -180,15 +180,63 @@ mod tests {
     use mithril_cardano_node_chain::chain_importer::{CardanoChainDataImporter, ChainDataImporter};
     use mithril_cardano_node_chain::entities::ScannedBlock;
     use mithril_cardano_node_chain::test::double::DumbBlockScanner;
+    use mithril_common::crypto_helper::MKTreeStoreInMemory;
+    use mithril_common::entities::BlockNumberOffset;
+    use mithril_common::signable_builder::{
+        CardanoBlocksTransactionsSignableBuilder, SignableBuilder,
+    };
     use mithril_common::temp_dir_create;
 
     use crate::database::test_helper::cardano_tx_db_connection_builder;
+    use crate::services::SignerChainDataImporter;
     use crate::test::TestLogger;
 
     use super::*;
 
     fn into_transactions(blocks: &[ScannedBlock]) -> Vec<CardanoTransaction> {
         blocks.iter().flat_map(|b| b.clone().into_transactions()).collect()
+    }
+
+    #[tokio::test]
+    async fn signing_fails_when_blocks_in_the_partial_range_have_been_pruned() {
+        let db = temp_dir_create!().join("test.db");
+        let pool = cardano_tx_db_connection_builder(&db).build_pool(1).unwrap();
+        let repository = Arc::new(SignerCardanoChainDataRepository::new(Arc::new(pool)));
+        let blocks = (30..=74)
+            .map(|height| {
+                ScannedBlock::new(
+                    format!("block-{height}"),
+                    BlockNumber(height),
+                    SlotNumber(height),
+                    vec![format!("tx-{height}")],
+                )
+            })
+            .collect();
+        let importer = Arc::new(CardanoChainDataImporter::new(
+            Arc::new(DumbBlockScanner::new().forwards(vec![blocks])),
+            repository.clone(),
+            TestLogger::stdout(),
+        ));
+        importer.import(BlockNumber(74)).await.unwrap();
+        let builder = CardanoBlocksTransactionsSignableBuilder::<MKTreeStoreInMemory>::new(
+            Arc::new(SignerChainDataImporter::new(importer)),
+            repository.clone(),
+        );
+        let beacon = (BlockNumber(47), BlockNumberOffset(0));
+        builder.compute_protocol_message(beacon).await.unwrap();
+
+        // The highest cached range starts at 60. Prune block 45, then the rest of 45..=47.
+        for keep in [14, 12] {
+            repository.prune(BlockNumber(keep)).await.unwrap();
+            let error = builder.compute_protocol_message(beacon).await.unwrap_err();
+            assert!(error.to_string().contains("45..=47"), "{error:?}");
+        }
+
+        // A complete range can still use its cached root after pruning.
+        builder
+            .compute_protocol_message((BlockNumber(44), BlockNumberOffset(0)))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

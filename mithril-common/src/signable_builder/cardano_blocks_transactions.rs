@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use async_trait::async_trait;
 
 use crate::{
@@ -35,7 +35,7 @@ pub trait BlockRangeRootRetriever<S: MKTreeStorer>: Send + Sync {
         up_to_beacon: BlockNumber,
     ) -> StdResult<Box<dyn Iterator<Item = (BlockRange, MKTreeNode)> + 'a>>;
 
-    /// Returns the all nodes in the given ranges of block numbers
+    /// Returns the block and transaction nodes in the given range.
     async fn retrieve_block_ranges_nodes(
         &self,
         range: Range<BlockNumber>,
@@ -56,19 +56,26 @@ pub trait BlockRangeRootRetriever<S: MKTreeStorer>: Send + Sync {
         let latest_block_range = BlockRange::from_block_number(up_to_beacon);
         if !latest_block_range.is_fully_covered_at(up_to_beacon) {
             let range = latest_block_range.start..up_to_beacon + 1;
-            let latest_partial_block_range_nodes = self.retrieve_block_ranges_nodes(range).await?;
+            let nodes = self.retrieve_block_ranges_nodes(range).await?;
 
-            if !latest_partial_block_range_nodes.is_empty() {
-                let latest_partial_block_range_root =
-                    MKTree::<S>::new_from_iter(latest_partial_block_range_nodes).with_context(
-                        || "BlockRangeRootRetriever failed to compute partial latest block range",
-                    )?;
-                mk_hash_map
-                    .insert(latest_block_range, latest_partial_block_range_root.into())
-                    .with_context(
-                        || "BlockRangeRootRetriever failed to insert partial latest block range",
-                    )?;
-            }
+            // Block nodes sort before transactions, including blocks with no transactions.
+            let block_numbers = nodes.iter().map_while(|node| match node {
+                CardanoBlockTransactionMkTreeNode::Block { block_number, .. } => {
+                    Some(block_number.0)
+                }
+                CardanoBlockTransactionMkTreeNode::Transaction { .. } => None,
+            });
+            ensure!(
+                block_numbers.eq(*latest_block_range.start..=*up_to_beacon),
+                "Incomplete block range {}..={up_to_beacon}",
+                latest_block_range.start
+            );
+
+            let partial_root = MKTree::<S>::new_from_iter(nodes)
+                .context("BlockRangeRootRetriever failed to compute partial latest block range")?;
+            mk_hash_map
+                .insert(latest_block_range, partial_root.into())
+                .context("BlockRangeRootRetriever failed to insert partial latest block range")?;
         }
 
         Ok(mk_hash_map)
@@ -134,7 +141,7 @@ impl<S: MKTreeStorer> SignableBuilder<(BlockNumber, BlockNumberOffset)>
 mod tests {
     use crate::{
         crypto_helper::MKTreeStoreInMemory,
-        entities::{CardanoTransaction, SlotNumber},
+        entities::{CardanoBlock, CardanoTransaction, SlotNumber},
         test::{
             builder::CardanoTransactionsBuilder,
             crypto_helper::{MKMapTestExtension, MKTreeTestExtension},
@@ -225,6 +232,15 @@ mod tests {
     mod compute_merkle_map_from_block_range_roots {
         use super::*;
 
+        fn block(number: u64) -> CardanoBlockTransactionMkTreeNode {
+            CardanoBlock::new(
+                format!("block_hash-{number}"),
+                BlockNumber(number),
+                SlotNumber(100 + number),
+            )
+            .into()
+        }
+
         /// A dummy [BlockRangeRootRetriever] that returns a fixed set of block ranges and ignores
         /// the beacons given.
         ///
@@ -308,7 +324,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn compute_with_a_partial_block_range_when_last_range_is_not_empty() {
+        async fn compute_with_all_blocks_up_to_the_beacon_in_the_partial_range() {
             let stored_block_ranges_roots = vec![
                 (
                     BlockRange::from_block_number(BlockNumber(15)),
@@ -324,11 +340,9 @@ mod tests {
                 ),
             ];
             let latest_partial_block_range_nodes = BTreeSet::from([
-                CardanoBlockTransactionMkTreeNode::Block {
-                    block_hash: "block_hash-62".to_string(),
-                    block_number: BlockNumber(62),
-                    slot_number: SlotNumber(162),
-                },
+                block(60),
+                block(61),
+                block(62),
                 CardanoBlockTransactionMkTreeNode::Transaction {
                     transaction_hash: "tx_hash-1".to_string(),
                     block_number: BlockNumber(62),
@@ -341,14 +355,7 @@ mod tests {
             let retriever = DumbBlockRangeRootRetriever::new(
                 stored_block_ranges_roots.clone(),
                 latest_partial_block_range_nodes
-                    .union(
-                        // Note: Add data with block number higher than the beacon given for the computation, it should be ignored
-                        &BTreeSet::from([CardanoBlockTransactionMkTreeNode::Block {
-                            block_hash: "block_hash-63".to_string(),
-                            block_number: up_to_beacon + 1,
-                            slot_number: SlotNumber(163),
-                        }]),
-                    )
+                    .union(&BTreeSet::from([block(63)]))
                     .cloned()
                     .collect(),
             );
@@ -385,42 +392,23 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn compute_with_a_partial_block_range_when_last_range_is_empty() {
-            let stored_block_ranges_roots = vec![
-                (
-                    BlockRange::from_block_number(BlockNumber(15)),
-                    MKTreeNode::from_hex("AAAA").unwrap(),
-                ),
-                (
-                    BlockRange::from_block_number(BlockNumber(30)),
-                    MKTreeNode::from_hex("BBBB").unwrap(),
-                ),
-                (
-                    BlockRange::from_block_number(BlockNumber(45)),
-                    MKTreeNode::from_hex("CCCC").unwrap(),
-                ),
-            ];
-
-            let retriever = DumbBlockRangeRootRetriever::new(
-                stored_block_ranges_roots.clone(),
-                BTreeSet::new(),
+        async fn reject_missing_blocks_in_the_partial_range_even_with_earlier_roots() {
+            let previous_root = (
+                BlockRange::from_block_number(BlockNumber(45)),
+                MKTreeNode::from_hex("AAAA").unwrap(),
             );
-
-            let retrieved_mk_map = retriever
-                .compute_merkle_map_from_block_range_roots(BlockNumber(63))
-                .await
-                .unwrap();
-
-            let retrieved_mk_map_root = retrieved_mk_map.compute_root().unwrap();
-            let expected_mk_map_root = MKMap::<
-                BlockRange,
-                MKMapNode<BlockRange, MKTreeStoreInMemory>,
-                MKTreeStoreInMemory,
-            >::compute_root_from_iter(
-                stored_block_ranges_roots.into_iter().map(|(k, v)| (k, v.into())),
-            )
-            .unwrap();
-            assert_eq!(expected_mk_map_root, retrieved_mk_map_root);
+            for nodes in [
+                BTreeSet::new(),
+                BTreeSet::from([block(60), block(62)]),
+                BTreeSet::from([block(60), block(61)]),
+            ] {
+                let retriever =
+                    DumbBlockRangeRootRetriever::new(vec![previous_root.clone()], nodes);
+                let result = retriever
+                    .compute_merkle_map_from_block_range_roots(BlockNumber(62))
+                    .await;
+                assert!(result.is_err());
+            }
         }
     }
 }
