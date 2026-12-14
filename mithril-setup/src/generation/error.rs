@@ -31,6 +31,13 @@ pub enum GenerationError {
         text: String,
     },
 
+    /// A value required by the artifact is not set in the store
+    #[error("The value of '{key}' is required, but it is not set")]
+    MissingRequiredValue {
+        /// The store key of the value
+        key: String,
+    },
+
     /// A placeholder of the template has no value
     #[error("The placeholder '{{{{{name}}}}}' of the template has no value")]
     UnreplacedPlaceholder {
