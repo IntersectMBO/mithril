@@ -36,7 +36,7 @@ impl SignerRuntimeDefaults {
 
     const DEVNET: Self = Self {
         store_retention_limit: 5,
-        run_interval: 20000,
+        run_interval: 125,
     };
 
     const PRIVATE: Self = Self {
@@ -96,12 +96,13 @@ mod tests {
 
     #[test]
     fn gives_a_shorter_run_interval_to_the_local_and_private_networks() {
-        for network in [CardanoNetwork::Devnet, CardanoNetwork::Private(4)] {
-            assert_eq!(
-                20000,
-                SignerRuntimeDefaults::from_cardano_network(network).run_interval,
-                "for {network:?}"
-            );
-        }
+        assert_eq!(
+            20000,
+            SignerRuntimeDefaults::from_cardano_network(CardanoNetwork::Private(4)).run_interval
+        );
+        assert_eq!(
+            125,
+            SignerRuntimeDefaults::from_cardano_network(CardanoNetwork::Devnet).run_interval
+        );
     }
 }
