@@ -40,6 +40,11 @@ async fn main() -> mithril_client::MithrilResult<()> {
     let target_directory = Path::new("YOUR_TARGET_DIRECTORY");
     let immutable_file_range = ImmutableFileRange::Full;
     let download_unpack_options = DownloadUnpackOptions::default();
+    let verified_digests = client
+        .cardano_database_v2()
+        .download_and_verify_digests(&certificate, &snapshot)
+        .await?;
+
     client
         .cardano_database_v2()
         .download_unpack(
@@ -50,10 +55,6 @@ async fn main() -> mithril_client::MithrilResult<()> {
         )
         .await?;
 
-    let verified_digests = client
-        .cardano_database_v2()
-        .download_and_verify_digests(&certificate, &snapshot)
-        .await?;
     let merkle_proof = client
         .cardano_database_v2()
         .verify_cardano_database(

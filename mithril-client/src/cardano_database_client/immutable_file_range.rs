@@ -51,11 +51,17 @@ impl ImmutableFileRange {
     /// Returns the length of the immutable file range
     pub fn length(&self, last_immutable_file_number: ImmutableFileNumber) -> u64 {
         match self {
-            ImmutableFileRange::Full => last_immutable_file_number,
-            ImmutableFileRange::From(from) => last_immutable_file_number - from + 1,
-            ImmutableFileRange::Range(from, to) => to - from + 1,
-            ImmutableFileRange::UpTo(to) => *to,
+            ImmutableFileRange::Full => last_immutable_file_number.saturating_add(1),
+            ImmutableFileRange::From(from) => Self::count(*from, last_immutable_file_number),
+            ImmutableFileRange::Range(from, to) => Self::count(*from, *to),
+            ImmutableFileRange::UpTo(to) => to.saturating_add(1),
         }
+    }
+
+    /// Number of immutable files from `from` to `to` included, zero when `to` is before `from`.
+    fn count(from: ImmutableFileNumber, to: ImmutableFileNumber) -> u64 {
+        to.checked_sub(from)
+            .map_or(0, |difference| difference.saturating_add(1))
     }
 }
 
@@ -136,10 +142,7 @@ mod tests {
         let last_immutable_file_number = 10;
 
         let immutable_file_range = ImmutableFileRange::Full;
-        assert_eq!(
-            last_immutable_file_number,
-            immutable_file_range.length(last_immutable_file_number)
-        );
+        assert_eq!(11, immutable_file_range.length(last_immutable_file_number));
 
         let immutable_file_range = ImmutableFileRange::From(5);
         assert_eq!(6, immutable_file_range.length(last_immutable_file_number));
@@ -148,6 +151,35 @@ mod tests {
         assert_eq!(4, immutable_file_range.length(last_immutable_file_number));
 
         let immutable_file_range = ImmutableFileRange::UpTo(8);
-        assert_eq!(8, immutable_file_range.length(last_immutable_file_number));
+        assert_eq!(9, immutable_file_range.length(last_immutable_file_number));
+    }
+
+    #[test]
+    fn length_is_zero_for_a_range_beyond_the_last_immutable_file_number() {
+        assert_eq!(0, ImmutableFileRange::From(15).length(10));
+        assert_eq!(0, ImmutableFileRange::Range(10, 8).length(10));
+    }
+
+    #[test]
+    fn length_saturates_at_the_maximum_immutable_file_number() {
+        assert_eq!(u64::MAX, ImmutableFileRange::Full.length(u64::MAX));
+        assert_eq!(
+            u64::MAX,
+            ImmutableFileRange::UpTo(u64::MAX).length(u64::MAX)
+        );
+        assert_eq!(u64::MAX, ImmutableFileRange::From(0).length(u64::MAX));
+        assert_eq!(
+            u64::MAX,
+            ImmutableFileRange::Range(0, u64::MAX).length(u64::MAX)
+        );
+    }
+
+    #[test]
+    fn length_saturates_at_the_maximum_immutable_file_number_for_a_range_starting_after_zero() {
+        assert_eq!(u64::MAX, ImmutableFileRange::From(1).length(u64::MAX));
+        assert_eq!(
+            u64::MAX,
+            ImmutableFileRange::Range(1, u64::MAX).length(u64::MAX)
+        );
     }
 }

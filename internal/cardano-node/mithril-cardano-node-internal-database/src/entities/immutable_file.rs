@@ -12,7 +12,7 @@ use walkdir::{DirEntry, WalkDir};
 use mithril_common::entities::{ImmutableFileName, ImmutableFileNumber};
 
 use crate::IMMUTABLE_DIR;
-use crate::entities::ImmutableFileListingError::{MissingImmutableFiles, MissingImmutableFolder};
+use crate::entities::ImmutableFileListingError::MissingImmutableFolder;
 
 const IMMUTABLE_FILE_EXTENSIONS: [&str; 3] = ["chunk", "primary", "secondary"];
 
@@ -92,10 +92,6 @@ pub enum ImmutableFileListingError {
     /// Raised when the "immutable" folder could not be found in a file structure.
     #[error("Couldn't find the 'immutable' folder in '{0:?}'")]
     MissingImmutableFolder(PathBuf),
-
-    /// Raised when no immutable files could be found in the 'immutable' folder.
-    #[error("There are no immutable files in '{0:?}'")]
-    MissingImmutableFiles(PathBuf),
 }
 
 impl ImmutableFile {
@@ -178,16 +174,15 @@ impl ImmutableFile {
     }
 
     /// Check if at least one immutable file exists in the given directory by recursively searching a immutable directory
+    ///
+    /// The search stops at the first immutable file found.
     pub fn at_least_one_immutable_files_exist_in_dir(
         dir: &Path,
-    ) -> Result<(), ImmutableFileListingError> {
+    ) -> Result<bool, ImmutableFileListingError> {
         let immutable_dir =
             find_immutables_dir(dir).ok_or(MissingImmutableFolder(dir.to_path_buf()))?;
-        if walk_immutables_in_dir(immutable_dir).next().is_some() {
-            Ok(())
-        } else {
-            Err(MissingImmutableFiles(dir.to_path_buf().join(IMMUTABLE_DIR)))
-        }
+
+        Ok(walk_immutables_in_dir(immutable_dir).next().is_some())
     }
 }
 
@@ -462,31 +457,28 @@ mod tests {
     }
 
     #[test]
-    fn at_least_one_immutable_files_exist_in_dir_throw_error_if_immutable_dir_is_empty() {
+    fn at_least_one_immutable_files_exist_in_dir_is_false_if_immutable_dir_is_empty() {
         let database_path = temp_dir_create!();
         fs::create_dir(database_path.join(IMMUTABLE_DIR)).unwrap();
 
-        let error = ImmutableFile::at_least_one_immutable_files_exist_in_dir(&database_path)
-            .expect_err("check_presence_of_immutables should fail");
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "There are no immutable files in '{:?}'",
-                database_path.join(IMMUTABLE_DIR)
-            )
-        );
+        let has_immutable_files =
+            ImmutableFile::at_least_one_immutable_files_exist_in_dir(&database_path).unwrap();
+
+        assert!(!has_immutable_files);
     }
 
     #[test]
-    fn at_least_one_immutable_files_exist_in_dir_is_ok_if_immutable_dir_contains_at_least_one_file()
-    {
+    fn at_least_one_immutable_files_exist_in_dir_is_true_if_immutable_dir_contains_at_least_one_file()
+     {
         let database_dir = temp_dir_create!();
         let database_path = database_dir.as_path();
         let immutable_file_path = database_dir.join(IMMUTABLE_DIR).join("00001.chunk");
         fs::create_dir(database_dir.join(IMMUTABLE_DIR)).unwrap();
         File::create(immutable_file_path).unwrap();
 
-        ImmutableFile::at_least_one_immutable_files_exist_in_dir(database_path)
-            .expect("check_presence_of_immutables should succeed");
+        let has_immutable_files =
+            ImmutableFile::at_least_one_immutable_files_exist_in_dir(database_path).unwrap();
+
+        assert!(has_immutable_files);
     }
 }
