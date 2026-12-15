@@ -267,8 +267,8 @@ It also bounds the shutdown of the node to 2 minutes, instead of the default 12 
 
 ```bash
 ipfs_node init --profile server
-ipfs_node config --json Internal.Bitswap.TaskWorkerCount 32
-ipfs_node config --json Internal.Bitswap.EngineTaskWorkerCount 32
+ipfs_node config --json Internal.Bitswap.TaskWorkerCount 128
+ipfs_node config --json Internal.Bitswap.EngineTaskWorkerCount 128
 ipfs_node config --json Internal.Bitswap.EngineBlockstoreWorkerCount 256
 ipfs_node config --json Internal.Bitswap.MaxOutstandingBytesPerPeer 8388608
 ipfs_node config --json Swarm.ConnMgr.LowWater 200
@@ -475,8 +475,8 @@ set -e
 
 ipfs config Addresses.API /ip4/127.0.0.1/tcp/5001
 ipfs config Addresses.Gateway /ip4/127.0.0.1/tcp/8080
-ipfs config --json Internal.Bitswap.TaskWorkerCount 32
-ipfs config --json Internal.Bitswap.EngineTaskWorkerCount 32
+ipfs config --json Internal.Bitswap.TaskWorkerCount 128
+ipfs config --json Internal.Bitswap.EngineTaskWorkerCount 128
 ipfs config --json Internal.Bitswap.EngineBlockstoreWorkerCount 256
 ipfs config --json Internal.Bitswap.MaxOutstandingBytesPerPeer 8388608
 ipfs config --json Swarm.ConnMgr.LowWater 200

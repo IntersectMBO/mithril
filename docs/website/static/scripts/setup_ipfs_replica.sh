@@ -20,8 +20,8 @@ REPLICATION_SCRIPT=$INSTALL_DIR/replicate-immutable-archives.sh
 BINARY_PROVIDE_WATCHDOG_SCRIPT=$INSTALL_DIR/provide-watchdog.sh
 DOCKER_PROVIDE_WATCHDOG_SCRIPT=$INSTALL_DIR/container-init.d/90-provide-watchdog.sh
 NODE_SETTINGS=(
-    "Internal.Bitswap.TaskWorkerCount 32"
-    "Internal.Bitswap.EngineTaskWorkerCount 32"
+    "Internal.Bitswap.TaskWorkerCount 128"
+    "Internal.Bitswap.EngineTaskWorkerCount 128"
     "Internal.Bitswap.EngineBlockstoreWorkerCount 256"
     "Internal.Bitswap.MaxOutstandingBytesPerPeer 8388608"
     "Swarm.ConnMgr.LowWater 200"
