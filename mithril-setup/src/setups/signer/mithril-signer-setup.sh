@@ -5,6 +5,7 @@
 # The script installs the Mithril signer as the 'mithril-signer' systemd service. It can be run
 # again: it upgrades the binary, rewrites the service from the values below and restarts it.
 # The values are passed to the signer by the service itself, see: systemctl cat mithril-signer
+# To stop and remove the service: sudo ./mithril-signer-setup.sh uninstall
 set -euo pipefail
 
 #######################################################################
@@ -20,7 +21,7 @@ set -euo pipefail
 REQUIRED_VARS=({{REQUIRED_VARS}})
 
 readonly MITHRIL_INSTALLER_URL='https://raw.githubusercontent.com/IntersectMBO/mithril/refs/heads/main/mithril-install.sh'
-readonly SYSTEMD_UNITS_DIR='/etc/systemd/system'
+SYSTEMD_UNITS_DIR='/etc/systemd/system'
 readonly SIGNER_SERVICE='mithril-signer'
 
 # Temporary directory of the downloads, removed on exit
@@ -119,6 +120,27 @@ install_systemd_unit() {
   log "Wrote the service $path"
 }
 
+# Stop and disable the given service, then remove its systemd unit; nothing is done for a
+# service that is not installed
+remove_systemd_unit() {
+  local name="$1"
+  local path="$SYSTEMD_UNITS_DIR/$name.service"
+  if systemctl is-active --quiet "$name"; then
+    log "Stopping the service $name"
+    systemctl stop "$name"
+  fi
+  if systemctl is-enabled --quiet "$name" 2>/dev/null; then
+    log "Disabling the service $name"
+    systemctl disable "$name"
+  fi
+  if [[ -f "$path" ]]; then
+    rm -f "$path"
+    log "Removed the service $path"
+  else
+    log "The service $name is not installed"
+  fi
+}
+
 # ---- A. Mithril signer ----
 
 # A0: directories of the binary and of the signer stores
@@ -197,6 +219,11 @@ signer_summary() {
   systemctl --no-pager status "$SIGNER_SERVICE" || true
   log "Follow the logs of the signer: journalctl -u $SIGNER_SERVICE -f"
   log "Show the configuration of the signer: systemctl cat $SIGNER_SERVICE"
+  log "Stop and remove the signer service: sudo $0 uninstall"
+}
+
+signer_uninstall() {
+  remove_systemd_unit "$SIGNER_SERVICE"
 }
 
 # ---- B. DMQ node (to be defined) ----
@@ -213,10 +240,25 @@ dmq_summary() {
   :
 }
 
+dmq_uninstall() {
+  :
+}
+
 # ---- Main ----
 
-main() {
-  check_root
+usage() {
+  cat <<EOF
+Usage: sudo $0 [install | uninstall]
+
+  install    Install or upgrade the components, write their services from the values at the
+             top of the script and (re)start them (default)
+  uninstall  Stop and disable the services of the components, and remove their systemd units.
+             The binaries in $MITHRIL_INSTALL_DIR and the signer stores in
+             $DATA_STORES_DIRECTORY are kept
+EOF
+}
+
+install_components() {
   check_requirements
   check_variables
 
@@ -233,6 +275,39 @@ main() {
 
   if is_enabled "$INSTALL_DMQ"; then dmq_summary; fi
   if is_enabled "$INSTALL_SIGNER"; then signer_summary; fi
+}
+
+# Every installed service is removed, whatever the INSTALL_* values: they may have changed since
+# the installation. The signer is stopped first, since it uses the DMQ node.
+uninstall_components() {
+  signer_uninstall
+  dmq_uninstall
+  systemctl daemon-reload
+  log "Uninstalled. Kept the binaries in $MITHRIL_INSTALL_DIR and the signer stores in $DATA_STORES_DIRECTORY"
+}
+
+main() {
+  if [[ $# -gt 1 ]]; then
+    usage >&2
+    fail "Expected at most one command, got: $*"
+  fi
+  case "${1:-install}" in
+    install)
+      check_root
+      install_components
+      ;;
+    uninstall)
+      check_root
+      uninstall_components
+      ;;
+    -h | --help | help)
+      usage
+      ;;
+    *)
+      usage >&2
+      fail "Unknown command: '$1'"
+      ;;
+  esac
 }
 
 # Run only when executed, not when sourced, so that the functions can be tested
