@@ -50,9 +50,9 @@ sudo ufw allow 4001/udp
 
 Running an IPFS replica requires the following resources:
 
-- **CPU**: at least 2 vCPUs
+- **CPU**: at least 4 vCPUs
 - **RAM**: at least 4 GB
-- **Storage**: an SSD, to serve many concurrent downloads with low latency, sized for 3 to 5 years of growth of the archives:
+- **Storage**: an SSD with a sustained read throughput of at least 175 MB/s, to serve many concurrent downloads with low latency, sized for 3 to 5 years of growth of the archives:
   - For `mainnet`: at least 200 GB
   - For test networks (`preprod`, `preview`): at least 30 GB.
 
@@ -69,7 +69,7 @@ You can display the current size of the directory as described in the [Verify th
 To provide fast and reliable downloads, the replica needs:
 
 - A **public** IPv4 or IPv6 address, reachable on port `4001` (TCP and UDP), directly or through a port forwarding of port `4001` on a NAT router
-- A symmetric bandwidth of at least 100 Mbit/s (1 Gbit/s recommended for `mainnet`)
+- A symmetric bandwidth of at least 1 Gbit/s (2 Gbit/s recommended for `mainnet`)
 - An unmetered or large monthly data allowance, as each full download of the `mainnet` archives transfers about 60 GB
 - A permanent uptime, as the node must stay online to announce the archives to the IPFS network.
 
@@ -267,8 +267,8 @@ It also bounds the shutdown of the node to 2 minutes, instead of the default 12 
 
 ```bash
 ipfs_node init --profile server
-ipfs_node config --json Internal.Bitswap.TaskWorkerCount 32
-ipfs_node config --json Internal.Bitswap.EngineTaskWorkerCount 32
+ipfs_node config --json Internal.Bitswap.TaskWorkerCount 128
+ipfs_node config --json Internal.Bitswap.EngineTaskWorkerCount 128
 ipfs_node config --json Internal.Bitswap.EngineBlockstoreWorkerCount 256
 ipfs_node config --json Internal.Bitswap.MaxOutstandingBytesPerPeer 8388608
 ipfs_node config --json Swarm.ConnMgr.LowWater 200
@@ -475,8 +475,8 @@ set -e
 
 ipfs config Addresses.API /ip4/127.0.0.1/tcp/5001
 ipfs config Addresses.Gateway /ip4/127.0.0.1/tcp/8080
-ipfs config --json Internal.Bitswap.TaskWorkerCount 32
-ipfs config --json Internal.Bitswap.EngineTaskWorkerCount 32
+ipfs config --json Internal.Bitswap.TaskWorkerCount 128
+ipfs config --json Internal.Bitswap.EngineTaskWorkerCount 128
 ipfs config --json Internal.Bitswap.EngineBlockstoreWorkerCount 256
 ipfs config --json Internal.Bitswap.MaxOutstandingBytesPerPeer 8388608
 ipfs config --json Swarm.ConnMgr.LowWater 200
