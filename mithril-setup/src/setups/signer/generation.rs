@@ -564,6 +564,152 @@ mod tests {
         }
     }
 
+    mod commands {
+        use super::*;
+
+        /// Run `main` with the given arguments in a subshell, with `check_root` and `systemctl`
+        /// stubbed and the systemd units in the given directory, and return its output (standard
+        /// and error) followed by its exit status, or `None` without bash
+        fn run_main(
+            script_path: &Path,
+            units_dir: &Path,
+            systemctl_stub: &str,
+            args: &str,
+        ) -> Option<String> {
+            run_sourced(
+                script_path,
+                &format!(
+                    "SYSTEMD_UNITS_DIR='{}'\n\
+                     check_root() {{ :; }}\n\
+                     systemctl() {{ {systemctl_stub} }}\n\
+                     status=0\n\
+                     ( main {args} ) 2>&1 || status=$?\n\
+                     echo \"exit=$status\"",
+                    units_dir.display()
+                ),
+            )
+        }
+
+        /// `systemctl` stub of an installed service: active and enabled
+        const ACTIVE_SERVICE: &str = "echo \"systemctl $*\"; return 0;";
+
+        /// `systemctl` stub of a service that is not installed
+        const MISSING_SERVICE: &str =
+            "echo \"systemctl $*\"; case \"$1\" in is-active | is-enabled) return 1 ;; esac;";
+
+        #[test]
+        fn uninstall_stops_and_disables_the_signer_then_removes_its_unit() {
+            let dir = test_dir!();
+            let script_path = write_script(&dir, &script(&full_store()));
+            let unit_path = dir.join("mithril-signer.service");
+            std::fs::write(&unit_path, "[Unit]\n").unwrap();
+
+            let Some(output) = run_main(&script_path, &dir, ACTIVE_SERVICE, "uninstall") else {
+                return;
+            };
+
+            assert_eq!(
+                format!(
+                    "systemctl is-active --quiet mithril-signer\n\
+                     [mithril-signer-setup] Stopping the service mithril-signer\n\
+                     systemctl stop mithril-signer\n\
+                     systemctl is-enabled --quiet mithril-signer\n\
+                     [mithril-signer-setup] Disabling the service mithril-signer\n\
+                     systemctl disable mithril-signer\n\
+                     [mithril-signer-setup] Removed the service {}\n\
+                     systemctl daemon-reload\n\
+                     [mithril-signer-setup] Uninstalled. Kept the binaries in /opt/mithril and the signer stores in /opt/mithril/stores\n\
+                     exit=0\n",
+                    unit_path.display()
+                ),
+                output
+            );
+            assert!(!unit_path.exists(), "the unit must be removed");
+        }
+
+        #[test]
+        fn uninstall_succeeds_when_the_signer_is_not_installed() {
+            let dir = test_dir!();
+            let script_path = write_script(&dir, &script(&full_store()));
+
+            let Some(output) = run_main(&script_path, &dir, MISSING_SERVICE, "uninstall") else {
+                return;
+            };
+
+            assert!(
+                output.contains("The service mithril-signer is not installed"),
+                "{output}"
+            );
+            assert!(!output.contains("systemctl stop"), "{output}");
+            assert!(!output.contains("systemctl disable"), "{output}");
+            assert!(output.ends_with("exit=0\n"), "{output}");
+        }
+
+        #[test]
+        fn uninstall_does_not_check_the_values_of_the_installation() {
+            let dir = test_dir!();
+            let mut store = full_store();
+            store.set(SERVICE_USER, "no-such-user-for-the-test", Origin::User);
+            let script_path = write_script(&dir, &script(&store));
+
+            let Some(output) = run_main(&script_path, &dir, MISSING_SERVICE, "uninstall") else {
+                return;
+            };
+
+            assert!(output.ends_with("exit=0\n"), "{output}");
+        }
+
+        #[test]
+        fn help_prints_the_usage() {
+            let dir = test_dir!();
+            let script_path = write_script(&dir, &script(&full_store()));
+
+            let Some(output) = run_main(&script_path, &dir, MISSING_SERVICE, "--help") else {
+                return;
+            };
+
+            assert!(output.contains("[install | uninstall]"), "{output}");
+            assert!(!output.contains("systemctl"), "{output}");
+            assert!(output.ends_with("exit=0\n"), "{output}");
+        }
+
+        #[test]
+        fn an_unknown_command_fails_with_the_usage() {
+            let dir = test_dir!();
+            let script_path = write_script(&dir, &script(&full_store()));
+
+            let Some(output) = run_main(&script_path, &dir, MISSING_SERVICE, "remove") else {
+                return;
+            };
+
+            assert!(output.contains("[install | uninstall]"), "{output}");
+            assert!(
+                output.contains("Error: Unknown command: 'remove'"),
+                "{output}"
+            );
+            assert!(!output.contains("systemctl"), "{output}");
+            assert!(output.ends_with("exit=1\n"), "{output}");
+        }
+
+        #[test]
+        fn more_than_one_command_fails_with_the_usage() {
+            let dir = test_dir!();
+            let script_path = write_script(&dir, &script(&full_store()));
+
+            let Some(output) = run_main(&script_path, &dir, MISSING_SERVICE, "uninstall install")
+            else {
+                return;
+            };
+
+            assert!(
+                output.contains("Error: Expected at most one command, got: uninstall install"),
+                "{output}"
+            );
+            assert!(!output.contains("systemctl"), "{output}");
+            assert!(output.ends_with("exit=1\n"), "{output}");
+        }
+    }
+
     mod systemd {
         use super::*;
 
