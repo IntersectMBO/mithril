@@ -495,6 +495,8 @@ mod tests {
             ),
             store_retention_limit: 5,
             run_interval: 60000,
+            dmq_version: Some("0.8.0.0".to_string()),
+            dmq_network_magic: Some(2147483650),
         }
     }
 

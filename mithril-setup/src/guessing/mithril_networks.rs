@@ -24,6 +24,9 @@ mod embedded {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MithrilNetworks {
     networks: BTreeMap<CardanoNetwork, Vec<MithrilNetwork>>,
+
+    /// Minimum version of the DMQ node supported on each Cardano network, ie: `0.8.0.0`
+    dmq_minimum_versions: BTreeMap<CardanoNetwork, String>,
 }
 
 /// A Mithril network, ie: `release-mainnet`
@@ -140,9 +143,13 @@ impl MithrilNetworks {
             .context("The Mithril networks file is not a valid JSON")?;
 
         let mut networks = BTreeMap::new();
+        let mut dmq_minimum_versions = BTreeMap::new();
         for (cardano_network_name, entry) in entries {
             let cardano_network = CardanoNetwork::from_name(&cardano_network_name)
                 .ok_or_else(|| anyhow!("Unknown Cardano network '{cardano_network_name}'"))?;
+            if let Some(version) = entry.dmq_minimum_version {
+                dmq_minimum_versions.insert(cardano_network, version);
+            }
             let mithril_networks = entry
                 .mithril_networks
                 .into_iter()
@@ -160,7 +167,16 @@ impl MithrilNetworks {
             networks.insert(cardano_network, mithril_networks);
         }
 
-        Ok(Self { networks })
+        Ok(Self {
+            networks,
+            dmq_minimum_versions,
+        })
+    }
+
+    /// Minimum version of the DMQ node supported on the given Cardano network, `None` when
+    /// `networks.json` does not declare it
+    pub fn dmq_minimum_version(&self, network: CardanoNetwork) -> Option<&str> {
+        self.dmq_minimum_versions.get(&network).map(String::as_str)
     }
 
     /// Mithril networks running on the given Cardano network, in the order of `networks.json`
@@ -251,6 +267,7 @@ mod tests {
     const NETWORKS_JSON: &str = r#"{
         "preview": {
             "cardano-minimum-version": { "mithril-signer": "10.7.1" },
+            "dmq-minimum-version": "0.8.0.0",
             "mithril-networks": [
                 {
                     "pre-release-preview": {
@@ -428,6 +445,45 @@ mod tests {
             assert_eq!(
                 Vec::<&str>::new(),
                 names(mithril_networks.running_on(CardanoNetwork::Private(4)))
+            );
+        }
+
+        #[test]
+        fn reads_the_dmq_minimum_version_of_a_cardano_network() {
+            let mithril_networks = mithril_networks();
+
+            assert_eq!(
+                Some("0.8.0.0"),
+                mithril_networks.dmq_minimum_version(CardanoNetwork::Preview)
+            );
+        }
+
+        #[test]
+        fn leaves_the_dmq_minimum_version_unknown_when_networks_json_does_not_declare_it() {
+            let mithril_networks = MithrilNetworks::parse(
+                r#"{ "preprod": { "mithril-networks": [ { "release-preprod": {} } ] } }"#,
+                &HashMap::new(),
+            )
+            .unwrap();
+
+            assert_eq!(
+                None,
+                mithril_networks.dmq_minimum_version(CardanoNetwork::Preprod)
+            );
+        }
+
+        #[test]
+        fn leaves_the_dmq_minimum_version_unknown_for_a_cardano_network_absent_from_networks_json()
+        {
+            let mithril_networks = mithril_networks();
+
+            assert_eq!(
+                None,
+                mithril_networks.dmq_minimum_version(CardanoNetwork::Mainnet)
+            );
+            assert_eq!(
+                None,
+                mithril_networks.dmq_minimum_version(CardanoNetwork::Private(4))
             );
         }
 
@@ -616,6 +672,31 @@ mod tests {
                     .select(CardanoNetwork::Devnet, None)
                     .map(|network| network.name.as_str())
             );
+        }
+
+        #[test]
+        fn embeds_the_dmq_minimum_versions_of_networks_json() {
+            let networks_json: serde_json::Value =
+                serde_json::from_str(&repository_file("networks.json")).unwrap();
+            let mithril_networks = MithrilNetworks::embedded();
+
+            for cardano_network in [
+                CardanoNetwork::Mainnet,
+                CardanoNetwork::Preprod,
+                CardanoNetwork::Preview,
+            ] {
+                let expected = networks_json[cardano_network.name()]["dmq-minimum-version"]
+                    .as_str()
+                    .unwrap_or_else(|| {
+                        panic!("No dmq-minimum-version for {}", cardano_network.name())
+                    });
+
+                assert_eq!(
+                    Some(expected),
+                    mithril_networks.dmq_minimum_version(cardano_network),
+                    "for {cardano_network:?}"
+                );
+            }
         }
 
         #[test]
