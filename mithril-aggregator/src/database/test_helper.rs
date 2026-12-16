@@ -8,6 +8,7 @@ use mithril_common::entities::{
     SignerWithStake,
 };
 use mithril_common::{StdError, StdResult, entities::Epoch, test::double::fake_keys};
+use mithril_persistence::database::ApplicationNodeType;
 use mithril_persistence::sqlite::{
     ConnectionBuilder, ConnectionExtensions, ConnectionOptions, Query, SqliteConnection,
 };
@@ -47,6 +48,7 @@ fn build_main_db_connection(
     connection_options: &[ConnectionOptions],
 ) -> StdResult<SqliteConnection> {
     let connection = connection_builder
+        .with_node_type(ApplicationNodeType::Aggregator)
         .with_options(connection_options)
         .with_migrations(crate::database::migration::get_migrations())
         .build()?;
