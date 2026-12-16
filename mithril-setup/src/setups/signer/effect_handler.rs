@@ -128,8 +128,8 @@ mod tests {
     use crate::guessing::{CardanoNetwork, SignerGuessedConfig};
     use crate::setups::signer::{
         AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
-        ENABLE_METRICS_SERVER, METRICS_SERVER_IP, NETWORK, NETWORK_MAGIC,
-        OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
+        DMQ_NETWORK_MAGIC, DMQ_VERSION, ENABLE_METRICS_SERVER, METRICS_SERVER_IP, NETWORK,
+        NETWORK_MAGIC, OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
     };
     use crate::store::{Entry, Origin};
     use crate::test_dir;
@@ -178,8 +178,18 @@ mod tests {
                 ),
                 store_retention_limit: 5,
                 run_interval: 60000,
-                dmq_version: Some("0.8.0.0".to_string()),
-                dmq_network_magic: Some(2147483650),
+                // Like the embedded guesser: a DMQ version for the public networks only, and no
+                // DMQ network for a private network
+                dmq_version: match network {
+                    CardanoNetwork::Mainnet | CardanoNetwork::Preprod | CardanoNetwork::Preview => {
+                        Some("0.9.1.0".to_string())
+                    }
+                    _ => None,
+                },
+                dmq_network_magic: match network {
+                    CardanoNetwork::Private(_) => None,
+                    _ => Some(2147483650),
+                },
             }
         }
     }
@@ -360,6 +370,82 @@ mod tests {
                 store.get(METRICS_SERVER_IP).cloned(),
             )
         );
+    }
+
+    mod dmq_values {
+        use super::*;
+
+        async fn guess_for(values: &[(&str, &str)]) -> Store {
+            let mut store = Store::default();
+            for (key, value) in values {
+                store.set(key, value, Origin::User);
+            }
+
+            handler().guess(store).await.unwrap()
+        }
+
+        fn entry(store: &Store, key: &str) -> Option<(String, Origin)> {
+            store.get(key).map(|entry| (entry.value.clone(), entry.origin))
+        }
+
+        #[tokio::test]
+        async fn guess_sets_the_dmq_version_and_magic_of_a_public_network() {
+            let store = guess_for(&[(NETWORK, "preview")]).await;
+
+            assert_eq!(
+                Some(("0.9.1.0".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_VERSION)
+            );
+            assert_eq!(
+                Some(("2147483650".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_NETWORK_MAGIC)
+            );
+        }
+
+        #[tokio::test]
+        async fn guess_falls_back_on_the_default_dmq_version_when_none_is_guessed() {
+            let store = guess_for(&[(NETWORK, "devnet")]).await;
+
+            assert_eq!(
+                Some(("0.8.0.0".to_string(), Origin::Default)),
+                entry(&store, DMQ_VERSION)
+            );
+            assert_eq!(
+                Some(("2147483650".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_NETWORK_MAGIC)
+            );
+        }
+
+        #[tokio::test]
+        async fn guess_falls_back_on_the_default_dmq_version_without_network() {
+            let store = guess_for(&[(NETWORK, "private")]).await;
+
+            assert_eq!(
+                Some(("0.8.0.0".to_string(), Origin::Default)),
+                entry(&store, DMQ_VERSION)
+            );
+            assert_eq!(None, entry(&store, DMQ_NETWORK_MAGIC));
+        }
+
+        #[tokio::test]
+        async fn guess_replaces_the_dmq_values_guessed_for_a_public_network_by_a_private_one() {
+            let handler = handler();
+            let discovered = handler.discover().await.unwrap();
+            let mut store = handler.guess(discovered).await.unwrap();
+            assert_eq!(
+                Some(("0.9.1.0".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_VERSION)
+            );
+
+            store.set(NETWORK_MAGIC, "4", Origin::User);
+            let store = handler.guess(store).await.unwrap();
+
+            assert_eq!(
+                Some(("0.8.0.0".to_string(), Origin::Default)),
+                entry(&store, DMQ_VERSION)
+            );
+            assert_eq!(None, entry(&store, DMQ_NETWORK_MAGIC));
+        }
     }
 
     #[tokio::test]

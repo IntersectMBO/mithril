@@ -5,10 +5,11 @@ use std::path::Path;
 use crate::discovery::cardano::CardanoDiscovery;
 use crate::guessing::{CardanoNetwork, SignerGuessedConfig};
 use crate::setups::signer::{
-    AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DB_DIRECTORY, ERA_READER_ADAPTER_PARAMS,
-    ERA_READER_ADAPTER_TYPE, KES_SECRET_KEY_PATH, NETWORK, NETWORK_MAGIC,
-    OPERATIONAL_CERTIFICATE_PATH, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG, RUN_INTERVAL,
-    SERVICE_USER, STORE_RETENTION_LIMIT,
+    AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, CARDANO_SHELLEY_GENESIS_FILE, DB_DIRECTORY,
+    DMQ_NETWORK_MAGIC, DMQ_VERSION, ERA_READER_ADAPTER_PARAMS, ERA_READER_ADAPTER_TYPE,
+    KES_SECRET_KEY_PATH, NETWORK, NETWORK_MAGIC, OPERATIONAL_CERTIFICATE_PATH,
+    PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG, RUN_INTERVAL, SERVICE_USER,
+    STORE_RETENTION_LIMIT,
 };
 use crate::store::{Origin, Store};
 
@@ -73,6 +74,10 @@ impl SignerStore for Store {
             (
                 OPERATIONAL_CERTIFICATE_PATH,
                 path_value(&discovery.operational_certificate_path),
+            ),
+            (
+                CARDANO_SHELLEY_GENESIS_FILE,
+                path_value(&discovery.shelley_genesis_file),
             ),
         ];
 
@@ -147,6 +152,11 @@ impl SignerStore for Store {
                 Some(guess.store_retention_limit.to_string()),
             ),
             (RUN_INTERVAL, Some(guess.run_interval.to_string())),
+            (DMQ_VERSION, guess.dmq_version.clone()),
+            (
+                DMQ_NETWORK_MAGIC,
+                guess.dmq_network_magic.map(|magic| magic.to_string()),
+            ),
         ];
 
         for (key, value) in values {
@@ -190,13 +200,15 @@ fn magic_is_private(store: &Store) -> bool {
 }
 
 /// Keys of the values written by [SignerStore::apply_guess]
-const GUESSED_KEYS: [&str; 6] = [
+const GUESSED_KEYS: [&str; 8] = [
     AGGREGATOR_ENDPOINT,
     ERA_READER_ADAPTER_TYPE,
     ERA_READER_ADAPTER_PARAMS,
     PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
     STORE_RETENTION_LIMIT,
     RUN_INTERVAL,
+    DMQ_VERSION,
+    DMQ_NETWORK_MAGIC,
 ];
 
 #[cfg(test)]
@@ -270,6 +282,19 @@ mod tests {
     }
 
     #[test]
+    fn maps_the_shelley_genesis_file() {
+        let store = Store::from_discovery(&CardanoDiscovery {
+            shelley_genesis_file: Some(PathBuf::from("/cardano/config/shelley-genesis.json")),
+            ..CardanoDiscovery::dummy()
+        });
+
+        assert_eq!(
+            discovered("/cardano/config/shelley-genesis.json"),
+            store.get(CARDANO_SHELLEY_GENESIS_FILE).cloned()
+        );
+    }
+
+    #[test]
     fn discovered_keys_all_belong_to_the_signer_schema() {
         let store = Store::from_discovery(&CardanoDiscovery {
             socket_path: Some(PathBuf::from("/ipc/node.socket")),
@@ -277,6 +302,7 @@ mod tests {
             network: Some(CardanoNetwork::Preview),
             kes_key_path: Some(PathBuf::from("/cardano/keys/kes.skey")),
             operational_certificate_path: Some(PathBuf::from("/cardano/keys/node.cert")),
+            shelley_genesis_file: Some(PathBuf::from("/cardano/config/shelley-genesis.json")),
             service_user: Some("cardano".to_string()),
             ..CardanoDiscovery::dummy()
         });
@@ -495,7 +521,8 @@ mod tests {
             ),
             store_retention_limit: 5,
             run_interval: 60000,
-            dmq_version: Some("0.8.0.0".to_string()),
+            // Not the schema default, so that replacing the default is seen
+            dmq_version: Some("0.9.1.0".to_string()),
             dmq_network_magic: Some(2147483650),
         }
     }
@@ -524,6 +551,8 @@ mod tests {
             ),
             (STORE_RETENTION_LIMIT, "5"),
             (RUN_INTERVAL, "60000"),
+            (DMQ_VERSION, "0.9.1.0"),
+            (DMQ_NETWORK_MAGIC, "2147483650"),
         ] {
             assert_eq!(guessed(value), store.get(key).cloned(), "for {key}");
         }
@@ -536,6 +565,8 @@ mod tests {
             era_reader_adapter_type: None,
             era_reader_adapter_params: None,
             protocol_configuration_reader_adapter_config: None,
+            dmq_version: None,
+            dmq_network_magic: None,
             ..full_guess()
         });
 
@@ -544,6 +575,8 @@ mod tests {
             ERA_READER_ADAPTER_TYPE,
             ERA_READER_ADAPTER_PARAMS,
             PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
+            DMQ_VERSION,
+            DMQ_NETWORK_MAGIC,
         ] {
             assert_eq!(None, store.get(key), "for {key}");
         }
@@ -637,6 +670,51 @@ mod tests {
         let store = store.apply_guess(&full_guess());
 
         assert_eq!(guessed("60000"), store.get(RUN_INTERVAL).cloned());
+    }
+
+    #[test]
+    fn replaces_the_default_dmq_version_with_the_guessed_one() {
+        let mut store = Store::default();
+        store.set(DMQ_VERSION, "0.8.0.0", Origin::Default);
+
+        let store = store.apply_guess(&full_guess());
+
+        assert_eq!(guessed("0.9.1.0"), store.get(DMQ_VERSION).cloned());
+    }
+
+    #[test]
+    fn unsets_the_dmq_values_guessed_for_a_network_without_dmq() {
+        let preview = Store::default().apply_guess(&full_guess());
+
+        let private = preview.apply_guess(&SignerGuessedConfig {
+            dmq_version: None,
+            dmq_network_magic: None,
+            ..full_guess()
+        });
+
+        assert_eq!(None, private.get(DMQ_VERSION));
+        assert_eq!(None, private.get(DMQ_NETWORK_MAGIC));
+    }
+
+    #[test]
+    fn keeps_the_dmq_values_set_by_the_user() {
+        let mut store = Store::default();
+        store.set(DMQ_VERSION, "0.7.0.0", Origin::User);
+        store.set(DMQ_NETWORK_MAGIC, "42", Origin::User);
+
+        let store = store.apply_guess(&full_guess());
+
+        assert_eq!(
+            (Some(Origin::User), Some(Origin::User)),
+            (
+                store.get(DMQ_VERSION).map(|entry| entry.origin),
+                store.get(DMQ_NETWORK_MAGIC).map(|entry| entry.origin)
+            )
+        );
+        assert_eq!(
+            Some("0.7.0.0"),
+            store.get(DMQ_VERSION).map(|entry| entry.value.as_str())
+        );
     }
 
     #[test]
