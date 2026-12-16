@@ -8,6 +8,7 @@ use slog::{Logger, debug};
 
 use mithril_common::{
     StdResult,
+    certificate_chain::CertificateVerifier,
     entities::{Certificate, HexEncodedGenesisVerificationKey},
 };
 use mithril_doc::{Documenter, StructDoc};
@@ -109,16 +110,7 @@ impl PruneCertificatesCommand {
             .await
             .with_context(|| "Failed to create the certificate verifier")?;
 
-        let latest_certificate = CertificateRepository::new(connection.clone())
-            .get_latest_certificates::<Certificate>(1)
-            .await?
-            .pop()
-            .ok_or_else(|| {
-                anyhow!(
-                    "No certificate found in the database of the stores directory: {}",
-                    self.stores_directory.display()
-                )
-            })?;
+        let latest_certificate = self.get_latest_certificate_in_db(connection.clone()).await?;
         let pruner = CertificatePruner::new(connection.clone(), self.retention);
         println!(
             "Epoch of the latest certificate: {}, retention: {} epochs",
@@ -131,9 +123,29 @@ impl PruneCertificatesCommand {
                 "Dry run: {} certificates and {} signed entities would be pruned",
                 summary.certificates, summary.signed_entities
             );
-            return Ok(());
-        }
 
+            Ok(())
+        } else {
+            Self::execute_pruning(
+                root_logger,
+                connection,
+                certificate_verifier,
+                latest_certificate,
+                pruner,
+            )
+            .await?;
+
+            Ok(())
+        }
+    }
+
+    async fn execute_pruning(
+        root_logger: Logger,
+        connection: Arc<SqliteConnection>,
+        certificate_verifier: Arc<dyn CertificateVerifier>,
+        latest_certificate: Certificate,
+        pruner: CertificatePruner,
+    ) -> StdResult<()> {
         let size_before = Self::database_size_in_mib(&connection)?;
         let summary = pruner
             .prune(latest_certificate.epoch)
@@ -163,6 +175,22 @@ impl PruneCertificatesCommand {
         );
 
         Ok(())
+    }
+
+    async fn get_latest_certificate_in_db(
+        &self,
+        connection: Arc<SqliteConnection>,
+    ) -> StdResult<Certificate> {
+        CertificateRepository::new(connection)
+            .get_latest_certificates::<Certificate>(1)
+            .await?
+            .pop()
+            .ok_or_else(|| {
+                anyhow!(
+                    "No certificate found in the database of the stores directory: {}",
+                    self.stores_directory.display()
+                )
+            })
     }
 
     fn database_size_in_mib(connection: &SqliteConnection) -> StdResult<i64> {
