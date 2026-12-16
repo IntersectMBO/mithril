@@ -1,8 +1,8 @@
 {
   "mainnet": {
     "cardano-minimum-version": {
-      "mithril-signer": "10.7.1",
-      "mithril-aggregator": "10.7.1"
+      "mithril-signer": "11.0.1",
+      "mithril-aggregator": "11.0.1"
     },
     "dmq-minimum-version": "0.8.0.0",
     "mithril-networks": [
@@ -50,8 +50,8 @@
   },
   "preprod": {
     "cardano-minimum-version": {
-      "mithril-signer": "10.7.1",
-      "mithril-aggregator": "10.7.1"
+      "mithril-signer": "11.0.1",
+      "mithril-aggregator": "11.0.1"
     },
     "dmq-minimum-version": "0.8.0.0",
     "mithril-networks": [
@@ -99,8 +99,8 @@
   },
   "preview": {
     "cardano-minimum-version": {
-      "mithril-signer": "10.7.1",
-      "mithril-aggregator": "10.7.1"
+      "mithril-signer": "11.0.1",
+      "mithril-aggregator": "11.0.1"
     },
     "dmq-minimum-version": "0.8.0.0",
     "mithril-networks": [
