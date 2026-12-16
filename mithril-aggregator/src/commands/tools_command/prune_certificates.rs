@@ -9,7 +9,7 @@ use slog::{Logger, debug};
 use mithril_common::{
     StdResult,
     certificate_chain::CertificateVerifier,
-    entities::{Certificate, HexEncodedGenesisVerificationKey},
+    entities::{Certificate, Epoch, HexEncodedGenesisVerificationKey},
 };
 use mithril_doc::{Documenter, StructDoc};
 use mithril_persistence::sqlite::{
@@ -17,8 +17,7 @@ use mithril_persistence::sqlite::{
 };
 
 use crate::{
-    ConfigurationSource, ExecutionEnvironment,
-    database::repository::{CertificatePruner, CertificateRepository},
+    ConfigurationSource, ExecutionEnvironment, database::repository::CertificateRepository,
     dependency_injection::DependenciesBuilder,
 };
 
@@ -110,15 +109,18 @@ impl PruneCertificatesCommand {
             .await
             .with_context(|| "Failed to create the certificate verifier")?;
 
-        let latest_certificate = self.get_latest_certificate_in_db(connection.clone()).await?;
-        let pruner = CertificatePruner::new(connection.clone(), self.retention);
+        let certificate_repository = CertificateRepository::new(connection.clone());
+        let latest_certificate = self.get_latest_certificate_in_db(&certificate_repository).await?;
+        let epoch_threshold = latest_certificate.epoch - self.retention;
         println!(
             "Epoch of the latest certificate: {}, retention: {} epochs",
             latest_certificate.epoch, self.retention
         );
 
         if self.dry_run {
-            let summary = pruner.count_prunable(latest_certificate.epoch)?;
+            let summary = certificate_repository
+                .count_prunable_certificates(epoch_threshold)
+                .await?;
             println!(
                 "Dry run: {} certificates and {} signed entities would be pruned",
                 summary.certificates, summary.signed_entities
@@ -131,7 +133,8 @@ impl PruneCertificatesCommand {
                 connection,
                 certificate_verifier,
                 latest_certificate,
-                pruner,
+                certificate_repository,
+                epoch_threshold,
             )
             .await?;
 
@@ -144,11 +147,13 @@ impl PruneCertificatesCommand {
         connection: Arc<SqliteConnection>,
         certificate_verifier: Arc<dyn CertificateVerifier>,
         latest_certificate: Certificate,
-        pruner: CertificatePruner,
+        certificate_repository: CertificateRepository,
+        epoch_threshold: Epoch,
     ) -> StdResult<()> {
         let size_before = Self::database_size_in_mib(&connection)?;
-        let summary = pruner
-            .prune(latest_certificate.epoch)
+        let summary = certificate_repository
+            .prune_certificates(epoch_threshold)
+            .await
             .with_context(|| "prune-certificates: pruning error")?;
         println!(
             "Pruned {} certificates and {} signed entities",
@@ -179,9 +184,9 @@ impl PruneCertificatesCommand {
 
     async fn get_latest_certificate_in_db(
         &self,
-        connection: Arc<SqliteConnection>,
+        certificate_repository: &CertificateRepository,
     ) -> StdResult<Certificate> {
-        CertificateRepository::new(connection)
+        certificate_repository
             .get_latest_certificates::<Certificate>(1)
             .await?
             .pop()

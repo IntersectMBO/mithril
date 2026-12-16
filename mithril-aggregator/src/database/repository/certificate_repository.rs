@@ -7,14 +7,23 @@ use sqlite::ConnectionThreadSafe;
 use mithril_common::certificate_chain::{CertificateRetriever, CertificateRetrieverError};
 use mithril_common::entities::{Certificate, Epoch};
 use mithril_common::{StdError, StdResult};
-use mithril_persistence::sqlite::ConnectionExtensions;
+use mithril_persistence::sqlite::{ConnectionExtensions, Query};
 
 use crate::database::query::{
     DeleteCertificateQuery, GetCertificateRecordQuery, InsertCertificateRecordQuery,
-    InsertOrReplaceCertificateRecordQuery, MasterCertificateQuery,
+    InsertOrReplaceCertificateRecordQuery, MasterCertificateQuery, PruneCertificatesQuery,
 };
 use crate::database::record::CertificateRecord;
 use crate::services::SynchronizedCertificateStorer;
+
+/// Number of records removed, or that would be removed, when pruning the certificates
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrunedCertificatesSummary {
+    /// Number of certificates
+    pub certificates: u64,
+    /// Number of signed entities linked to those certificates
+    pub signed_entities: u64,
+}
 
 /// Database frontend API for Certificate queries.
 pub struct CertificateRepository {
@@ -158,6 +167,55 @@ impl CertificateRepository {
         let _ = self.connection.fetch_first(DeleteCertificateQuery::by_ids(&ids))?;
 
         Ok(())
+    }
+
+    /// Count the records that [prune_certificates][Self::prune_certificates] would remove, without
+    /// removing them.
+    pub async fn count_prunable_certificates(
+        &self,
+        epoch_threshold: Epoch,
+    ) -> StdResult<PrunedCertificatesSummary> {
+        Ok(PrunedCertificatesSummary {
+            certificates: self.count_prunable(
+                PruneCertificatesQuery::certificates_below_epoch_threshold(epoch_threshold)?,
+            )?,
+            signed_entities: self.count_prunable(
+                PruneCertificatesQuery::signed_entities_below_epoch_threshold(epoch_threshold)?,
+            )?,
+        })
+    }
+
+    /// Prune the certificates below the given epoch, and their signed entities, in a single
+    /// transaction.
+    ///
+    /// See `PruneCertificatesQuery` for the certificates that are always kept.
+    pub async fn prune_certificates(
+        &self,
+        epoch_threshold: Epoch,
+    ) -> StdResult<PrunedCertificatesSummary> {
+        let summary = self.count_prunable_certificates(epoch_threshold).await?;
+
+        let transaction = self.connection.begin_transaction()?;
+        self.connection.apply(
+            PruneCertificatesQuery::signed_entities_below_epoch_threshold(epoch_threshold)?,
+        )?;
+        self.connection
+            .apply(PruneCertificatesQuery::certificates_below_epoch_threshold(
+                epoch_threshold,
+            )?)?;
+        transaction.commit()?;
+
+        Ok(summary)
+    }
+
+    fn count_prunable(&self, query: PruneCertificatesQuery) -> StdResult<u64> {
+        let (condition, parameters) = query.filters().expand();
+        let count: i64 = self.connection.query_single_cell(
+            format!("select count(*) from {} where {condition}", query.table()),
+            &parameters,
+        )?;
+
+        Ok(count.try_into()?)
     }
 }
 
@@ -721,5 +779,124 @@ mod tests {
         let remaining_certificates = repository.get_latest_certificates(usize::MAX).await.unwrap();
 
         assert_eq!(vec![expected_remaining_certificate], remaining_certificates)
+    }
+
+    mod prune_certificates {
+        use crate::database::record::SignedEntityRecord;
+        use crate::database::test_helper::{
+            insert_signed_entities, main_db_connection_with_foreign_keys,
+        };
+
+        use super::*;
+
+        const NOTHING_PRUNED: PrunedCertificatesSummary = PrunedCertificatesSummary {
+            certificates: 0,
+            signed_entities: 0,
+        };
+
+        fn empty_database() -> Arc<ConnectionThreadSafe> {
+            Arc::new(main_db_connection_with_foreign_keys().unwrap())
+        }
+
+        /// Each epoch has two certificates: a master, and a prunable one (with a signed entity only for
+        /// odd epochs).
+        fn database_with_one_prunable_certificate_per_epoch(
+            epochs: &[u64],
+        ) -> Arc<ConnectionThreadSafe> {
+            let connection = empty_database();
+            insert_certificate_records(
+                &connection,
+                vec![CertificateRecord::dummy_genesis("genesis", Epoch(0))],
+            );
+
+            for epoch in epochs {
+                let master_id = format!("master-{epoch}");
+                let certificate = |id: &str, parent: &str, immutable: u64| {
+                    CertificateRecord::dummy_db_snapshot(id, parent, Epoch(*epoch), immutable)
+                };
+                let kept = certificate(&master_id, "genesis", epoch * 10);
+                let prunable =
+                    certificate(&format!("prunable-{epoch}"), &master_id, epoch * 10 + 1);
+
+                let mut signed_entities = vec![SignedEntityRecord::dummy_for_certificate(&kept)];
+                if epoch % 2 == 1 {
+                    signed_entities.push(SignedEntityRecord::dummy_for_certificate(&prunable));
+                }
+                insert_certificate_records(&connection, vec![kept, prunable]);
+                insert_signed_entities(&connection, signed_entities).unwrap();
+            }
+
+            connection
+        }
+
+        #[tokio::test]
+        async fn prune_only_the_epochs_below_the_threshold() {
+            let connection = database_with_one_prunable_certificate_per_epoch(&[1, 2, 3, 4, 5, 6]);
+            let repository = CertificateRepository::new(connection);
+
+            assert_eq!(
+                PrunedCertificatesSummary {
+                    certificates: 2,
+                    signed_entities: 1,
+                },
+                repository.prune_certificates(Epoch(3)).await.unwrap()
+            );
+            assert_eq!(
+                PrunedCertificatesSummary {
+                    certificates: 1,
+                    signed_entities: 1,
+                },
+                repository.prune_certificates(Epoch(4)).await.unwrap()
+            );
+        }
+
+        #[tokio::test]
+        async fn count_prunable_returns_the_same_summary_as_prune_without_removing_anything() {
+            let connection = database_with_one_prunable_certificate_per_epoch(&[1, 2, 3]);
+            let repository = CertificateRepository::new(connection);
+
+            let summary = repository.count_prunable_certificates(Epoch(10)).await.unwrap();
+
+            assert_eq!(
+                PrunedCertificatesSummary {
+                    certificates: 3,
+                    signed_entities: 2,
+                },
+                summary
+            );
+            assert_eq!(
+                summary,
+                repository.count_prunable_certificates(Epoch(10)).await.unwrap()
+            );
+            assert_eq!(
+                summary,
+                repository.prune_certificates(Epoch(10)).await.unwrap()
+            );
+        }
+
+        #[tokio::test]
+        async fn pruning_twice_removes_nothing_the_second_time() {
+            let connection = database_with_one_prunable_certificate_per_epoch(&[1, 2, 3]);
+            let repository = CertificateRepository::new(connection);
+
+            assert_ne!(
+                NOTHING_PRUNED,
+                repository.prune_certificates(Epoch(10)).await.unwrap()
+            );
+            assert_eq!(
+                NOTHING_PRUNED,
+                repository.prune_certificates(Epoch(10)).await.unwrap()
+            );
+        }
+
+        #[tokio::test]
+        async fn pruning_an_empty_database_does_not_fail() {
+            let repository = CertificateRepository::new(empty_database());
+
+            assert_eq!(
+                NOTHING_PRUNED,
+                repository.prune_certificates(Epoch(10)).await.unwrap()
+            );
+        }
     }
 }
