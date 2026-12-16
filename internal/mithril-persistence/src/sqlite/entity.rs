@@ -23,3 +23,14 @@ pub trait SqLiteEntity {
     /// Construct a [Projection] that will allow to hydrate this `SqLiteEntity`.
     fn get_projection() -> Projection;
 }
+
+/// Entity of the queries that do not return any data (ie: delete without a `returning` clause).
+impl SqLiteEntity for () {
+    fn hydrate(_row: Row) -> Result<Self, HydrationError> {
+        Ok(())
+    }
+
+    fn get_projection() -> Projection {
+        Projection::default()
+    }
+}

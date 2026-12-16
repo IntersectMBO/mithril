@@ -81,7 +81,7 @@ fn prepare_statement<'conn>(
 mod tests {
     use sqlite::Connection;
 
-    use crate::sqlite::{HydrationError, SqLiteEntity, WhereCondition};
+    use crate::sqlite::WhereCondition;
 
     use super::*;
 
@@ -122,25 +122,11 @@ mod tests {
 
     #[test]
     fn test_apply_execute_the_query() {
-        struct DummySqLiteEntity {}
-        impl SqLiteEntity for DummySqLiteEntity {
-            fn hydrate(_row: sqlite::Row) -> Result<Self, HydrationError>
-            where
-                Self: Sized,
-            {
-                unimplemented!()
-            }
-
-            fn get_projection() -> crate::sqlite::Projection {
-                unimplemented!()
-            }
-        }
-
         struct FakeQuery {
             sql: String,
         }
         impl Query for FakeQuery {
-            type Entity = DummySqLiteEntity;
+            type Entity = ();
 
             fn filters(&self) -> WhereCondition {
                 WhereCondition::default()
