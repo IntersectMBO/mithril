@@ -46,6 +46,10 @@ const SIGNER_ENV_KEYS: &[&str] = &[
 /// Name of the array of the variables passed to the signer service
 const SIGNER_ENV_VARS: &str = "SIGNER_ENV_VARS";
 
+/// Name of the array of the variables passed to the signer service when the DMQ node is
+/// installed
+const SIGNER_DMQ_ENV_VARS: &str = "SIGNER_DMQ_ENV_VARS";
+
 /// A variable of the generated block
 enum Variable {
     /// The value of a store key, in a variable named after the key
@@ -130,7 +134,7 @@ const COMPONENTS_SECTION: (&str, &[Variable]) = (
         Variable::Constant {
             name: "INSTALL_DMQ",
             value: "false",
-            comment: Some("the installation of the DMQ node is not supported yet"),
+            comment: Some("the values of the DMQ node are not generated yet"),
             passed_to_signer: false,
         },
     ],
@@ -165,7 +169,9 @@ fn render_signer_setup_script(
             // The variables passed to the signer are all known once its sections are rendered
             variables
                 .section("Variables passed to the signer service, when not empty")
-                .array(SIGNER_ENV_VARS, &signer_env_vars);
+                .array(SIGNER_ENV_VARS, &signer_env_vars)
+                // The DMQ node values are not generated yet
+                .array(SIGNER_DMQ_ENV_VARS, &[] as &[&str]);
         }
         variables.section(title);
 
@@ -620,11 +626,13 @@ mod tests {
             "echo \"systemctl $*\"; case \"$1\" in is-active | is-enabled) return 1 ;; esac;";
 
         #[test]
-        fn uninstall_stops_and_disables_the_signer_then_removes_its_unit() {
+        fn uninstall_stops_and_disables_the_signer_then_the_dmq_node_and_removes_their_units() {
             let dir = test_dir!();
             let script_path = write_script(&dir, &script(&full_store()));
-            let unit_path = dir.join("mithril-signer.service");
-            std::fs::write(&unit_path, "[Unit]\n").unwrap();
+            let signer_unit_path = dir.join("mithril-signer.service");
+            let dmq_unit_path = dir.join("dmq-bp.service");
+            std::fs::write(&signer_unit_path, "[Unit]\n").unwrap();
+            std::fs::write(&dmq_unit_path, "[Unit]\n").unwrap();
 
             let Some(output) = run_main(&script_path, &dir, ACTIVE_SERVICE, "uninstall") else {
                 return;
@@ -639,14 +647,26 @@ mod tests {
                      [mithril-signer-setup] Disabling the service mithril-signer\n\
                      systemctl disable mithril-signer\n\
                      [mithril-signer-setup] Removed the service {}\n\
+                     systemctl is-active --quiet dmq-bp\n\
+                     [mithril-signer-setup] Stopping the service dmq-bp\n\
+                     systemctl stop dmq-bp\n\
+                     systemctl is-enabled --quiet dmq-bp\n\
+                     [mithril-signer-setup] Disabling the service dmq-bp\n\
+                     systemctl disable dmq-bp\n\
+                     [mithril-signer-setup] Removed the service {}\n\
                      systemctl daemon-reload\n\
                      [mithril-signer-setup] Uninstalled. Kept the binaries in /opt/mithril and the signer stores in /opt/mithril/stores\n\
                      exit=0\n",
-                    unit_path.display()
+                    signer_unit_path.display(),
+                    dmq_unit_path.display()
                 ),
                 output
             );
-            assert!(!unit_path.exists(), "the unit must be removed");
+            assert!(
+                !signer_unit_path.exists(),
+                "the signer unit must be removed"
+            );
+            assert!(!dmq_unit_path.exists(), "the DMQ node unit must be removed");
         }
 
         #[test]
@@ -729,6 +749,493 @@ mod tests {
             );
             assert!(!output.contains("systemctl"), "{output}");
             assert!(output.ends_with("exit=1\n"), "{output}");
+        }
+    }
+
+    mod dmq {
+        use super::*;
+
+        /// Whether `jq` runs on this host, the DMQ node files are written with it
+        fn has_jq() -> bool {
+            Command::new("jq")
+                .arg("--version")
+                .output()
+                .is_ok_and(|output| output.status.success())
+        }
+
+        /// Assignments of the DMQ node values, installed in the given directory, as the
+        /// generator will write them
+        fn dmq_variables(install_dir: &Path) -> String {
+            format!(
+                "INSTALL_DMQ='true'\n\
+                 DMQ_VERSION='0.8.0.0'\n\
+                 DMQ_INSTALL_DIR={}\n\
+                 DMQ_NODE_SOCKET_PATH='/dmq/ipc/node.socket'\n\
+                 DMQ_NETWORK_MAGIC='2147483649'\n\
+                 CARDANO_SHELLEY_GENESIS_FILE='/cardano/config/shelley-genesis.json'\n\
+                 DMQ_HOST_ADDR='192.168.1.60'\n\
+                 DMQ_PORT='6161'\n\
+                 DMQ_RELAY_PEERS='192.168.1.30:6161'\n\
+                 SIGNER_DMQ_ENV_VARS=('DMQ_NODE_SOCKET_PATH' 'DMQ_NETWORK_MAGIC')\n",
+                shell_quote(&install_dir.display().to_string())
+            )
+        }
+
+        /// Source the generated script in the given directory, set the DMQ node values (the
+        /// directory is their installation directory), then run the given commands in a
+        /// subshell, and return their output (standard and error) followed by their exit
+        /// status, or `None` without bash
+        fn run_with_dmq(dir: &Path, commands: &str) -> Option<String> {
+            let script_path = write_script(dir, &script(&full_store()));
+            run_sourced(
+                &script_path,
+                &format!(
+                    "{}\
+                     uname() {{ echo x86_64; }}\n\
+                     status=0\n\
+                     (\n{commands}\n) 2>&1 || status=$?\n\
+                     echo \"exit=$status\"",
+                    dmq_variables(dir)
+                ),
+            )
+        }
+
+        mod files {
+            use super::*;
+
+            #[test]
+            fn writes_the_configuration_of_the_dmq_node_of_a_block_producer() {
+                if !has_jq() {
+                    return;
+                }
+                let dir = test_dir!();
+
+                let Some(output) = run_with_dmq(&dir, "dmq_write_config") else {
+                    return;
+                };
+
+                assert!(output.ends_with("exit=0\n"), "{output}");
+                assert_eq!(
+                    r#"{
+  "NetworkMagic": 2147483649,
+  "CardanoNetworkMagic": 1,
+  "CardanoNodeSocket": "/cardano/ipc/node.socket",
+  "ShelleyGenesisFile": "/cardano/config/shelley-genesis.json",
+  "PeerSharing": false,
+  "PeerSelectionCounters": true,
+  "TraceOptions": {
+    "": {
+      "backends": [
+        "Stdout MachineFormat",
+        "PrometheusSimple suffix 127.0.0.1 12000"
+      ],
+      "severity": "Info"
+    }
+  }
+}
+"#,
+                    std::fs::read_to_string(dir.join("config-bp.json")).unwrap()
+                );
+            }
+
+            #[test]
+            fn the_configuration_escapes_the_paths() {
+                if !has_jq() {
+                    return;
+                }
+                let dir = test_dir!();
+
+                let Some(output) = run_with_dmq(
+                    &dir,
+                    r#"CARDANO_SHELLEY_GENESIS_FILE='/cardano/my "genesis".json'
+dmq_write_config"#,
+                ) else {
+                    return;
+                };
+
+                assert!(output.ends_with("exit=0\n"), "{output}");
+                let config = std::fs::read_to_string(dir.join("config-bp.json")).unwrap();
+                assert!(
+                    config.contains(r#""ShelleyGenesisFile": "/cardano/my \"genesis\".json","#),
+                    "{config}"
+                );
+            }
+
+            #[test]
+            fn writes_a_topology_with_the_relay_as_the_only_peer() {
+                if !has_jq() {
+                    return;
+                }
+                let dir = test_dir!();
+
+                let Some(output) = run_with_dmq(&dir, "dmq_write_topology") else {
+                    return;
+                };
+
+                assert!(output.ends_with("exit=0\n"), "{output}");
+                assert_eq!(
+                    r#"{
+  "bootstrapPeers": [],
+  "localRoots": [
+    {
+      "accessPoints": [
+        {
+          "address": "192.168.1.30",
+          "port": 6161,
+          "valency": 1
+        }
+      ],
+      "advertise": false,
+      "trustable": false,
+      "valency": 2
+    }
+  ],
+  "peerSnapshotFile": null,
+  "publicRoots": [
+    {
+      "accessPoints": [],
+      "advertise": false
+    }
+  ]
+}
+"#,
+                    std::fs::read_to_string(dir.join("topology-bp.json")).unwrap()
+                );
+            }
+
+            #[test]
+            fn the_topology_lists_every_relay_in_one_group() {
+                if !has_jq() {
+                    return;
+                }
+                let dir = test_dir!();
+
+                let Some(output) = run_with_dmq(
+                    &dir,
+                    "DMQ_RELAY_PEERS='192.168.1.30:6161,relay2.example.com:6162'\n\
+                     dmq_write_topology\n\
+                     jq -c '.localRoots' \"$DMQ_INSTALL_DIR/topology-bp.json\"",
+                ) else {
+                    return;
+                };
+
+                assert_eq!(
+                    concat!(
+                        "[mithril-signer-setup] Wrote the topology ",
+                        "{dir}/topology-bp.json\n",
+                        r#"[{"accessPoints":[{"address":"192.168.1.30","port":6161,"valency":1},"#,
+                        r#"{"address":"relay2.example.com","port":6162,"valency":1}],"#,
+                        r#""advertise":false,"trustable":false,"valency":2}]"#,
+                        "\nexit=0\n"
+                    )
+                    .replace("{dir}", &dir.display().to_string()),
+                    output
+                );
+            }
+        }
+
+        mod services {
+            use super::*;
+
+            /// Commands printing the units instead of writing them in the systemd directory
+            const PRINT_UNITS: &str = "install_systemd_unit() { printf '%s\\n' \"$2\"; }";
+
+            #[test]
+            fn the_dmq_unit_runs_the_dmq_node_of_the_block_producer_as_the_service_user() {
+                let dir = test_dir!();
+
+                let Some(output) =
+                    run_with_dmq(&dir, &format!("{PRINT_UNITS}\ndmq_install_service"))
+                else {
+                    return;
+                };
+
+                assert_eq!(
+                    format!(
+                        "[Unit]\n\
+                         Description=DMQ block-producer service\n\
+                         StartLimitIntervalSec=0\n\
+                         \n\
+                         [Service]\n\
+                         Type=simple\n\
+                         Restart=always\n\
+                         RestartSec=60\n\
+                         User=cardano\n\
+                         ExecStart={dir}/dmq-node --configuration-file {dir}/config-bp.json \
+                         --topology-file {dir}/topology-bp.json --local-socket /dmq/ipc/node.socket \
+                         --host-addr 192.168.1.60 --port 6161\n\
+                         \n\
+                         [Install]\n\
+                         WantedBy=multi-user.target\n\
+                         exit=0\n",
+                        dir = dir.display()
+                    ),
+                    output
+                );
+            }
+
+            #[test]
+            fn the_signer_gets_the_dmq_values_when_the_dmq_node_is_installed() {
+                let dir = test_dir!();
+
+                let Some(output) =
+                    run_with_dmq(&dir, &format!("{PRINT_UNITS}\nsigner_install_service"))
+                else {
+                    return;
+                };
+
+                assert!(
+                    output.contains(
+                        "Environment=\"METRICS_SERVER_PORT=9090\"\n\
+                         Environment=\"DMQ_NODE_SOCKET_PATH=/dmq/ipc/node.socket\"\n\
+                         Environment=\"DMQ_NETWORK_MAGIC=2147483649\"\n\
+                         ExecStart="
+                    ),
+                    "{output}"
+                );
+            }
+
+            #[test]
+            fn the_signer_does_not_get_the_dmq_values_when_the_dmq_node_is_not_installed() {
+                let dir = test_dir!();
+
+                let Some(output) = run_with_dmq(
+                    &dir,
+                    &format!("INSTALL_DMQ='false'\n{PRINT_UNITS}\nsigner_install_service"),
+                ) else {
+                    return;
+                };
+
+                assert!(
+                    output.contains("Environment=\"METRICS_SERVER_PORT=9090\"\nExecStart="),
+                    "{output}"
+                );
+                assert!(!output.contains("DMQ_"), "{output}");
+            }
+        }
+
+        mod checks {
+            use super::*;
+
+            /// Run the checks of the DMQ node values after the given assignments, in the given
+            /// test directory, and return their output followed by their exit status
+            fn check(dir: &Path, assignments: &str) -> Option<String> {
+                run_with_dmq(dir, &format!("{assignments}\ndmq_check_variables"))
+            }
+
+            fn assert_fails_with(dir: &Path, assignments: &str, message: &str) {
+                let Some(output) = check(dir, assignments) else {
+                    return;
+                };
+
+                assert_eq!(
+                    format!("[mithril-signer-setup] Error: {message}\nexit=1\n"),
+                    output,
+                    "for {assignments}"
+                );
+            }
+
+            #[test]
+            fn accept_valid_values() {
+                if let Some(output) = check(&test_dir!(), "") {
+                    assert_eq!("exit=0\n", output);
+                }
+            }
+
+            #[test]
+            fn accept_several_relay_peers() {
+                if let Some(output) = check(
+                    &test_dir!(),
+                    "DMQ_RELAY_PEERS='192.168.1.30:6161,relay2.example.com:6162'",
+                ) {
+                    assert_eq!("exit=0\n", output);
+                }
+            }
+
+            #[test]
+            fn reject_a_missing_value() {
+                let dir = test_dir!();
+                for name in ["DMQ_VERSION", "DMQ_HOST_ADDR", "NETWORK_MAGIC", "DMQ_RELAY_PEERS"] {
+                    assert_fails_with(
+                        &dir,
+                        &format!("{name}=''"),
+                        &format!(
+                            "{name} is required to install the DMQ node: set it at the top of the script, or set INSTALL_DMQ to false"
+                        ),
+                    );
+                }
+            }
+
+            #[test]
+            fn reject_a_whitespace_or_a_percent_in_a_value_of_the_unit() {
+                let dir = test_dir!();
+                assert_fails_with(
+                    &dir,
+                    "DMQ_NODE_SOCKET_PATH='/dmq/my ipc/node.socket'",
+                    "The value of DMQ_NODE_SOCKET_PATH holds a whitespace or a '%': '/dmq/my ipc/node.socket'",
+                );
+                assert_fails_with(
+                    &dir,
+                    "DMQ_INSTALL_DIR='/opt/%h'",
+                    "The value of DMQ_INSTALL_DIR holds a whitespace or a '%': '/opt/%h'",
+                );
+            }
+
+            #[test]
+            fn reject_a_value_that_is_not_a_number() {
+                let dir = test_dir!();
+                assert_fails_with(
+                    &dir,
+                    "DMQ_PORT='port'",
+                    "DMQ_PORT must be a number, not 'port'",
+                );
+                assert_fails_with(
+                    &dir,
+                    "DMQ_NETWORK_MAGIC='-1'",
+                    "DMQ_NETWORK_MAGIC must be a number, not '-1'",
+                );
+            }
+
+            #[test]
+            fn reject_relay_peers_that_are_not_a_list_of_host_port() {
+                let dir = test_dir!();
+                for peers in [
+                    "192.168.1.30",
+                    "192.168.1.30:6161,",
+                    "192.168.1.30:6161, 192.168.1.31:6161",
+                    "192.168.1.30:port",
+                ] {
+                    assert_fails_with(
+                        &dir,
+                        &format!("DMQ_RELAY_PEERS='{peers}'"),
+                        &format!(
+                            "DMQ_RELAY_PEERS must be a comma-separated list of host:port, such as '192.168.1.30:6161', not '{peers}'"
+                        ),
+                    );
+                }
+            }
+
+            #[test]
+            fn reject_a_host_other_than_x86_64() {
+                let dir = test_dir!();
+                assert_fails_with(
+                    &dir,
+                    "uname() { echo aarch64; }",
+                    "The DMQ node is released for x86_64 only, not for aarch64: set INSTALL_DMQ to false",
+                );
+            }
+
+            #[test]
+            fn are_run_by_check_variables_only_when_the_dmq_node_is_installed() {
+                let dir = test_dir!();
+                // The service user of the test store does not exist on the test host
+                let stub_id = "id() { :; }";
+
+                if let Some(output) = run_with_dmq(
+                    &dir,
+                    &format!("{stub_id}\nDMQ_HOST_ADDR=''\ncheck_variables"),
+                ) {
+                    assert!(
+                        output.contains("DMQ_HOST_ADDR is required to install the DMQ node"),
+                        "{output}"
+                    );
+                    assert!(output.ends_with("exit=1\n"), "{output}");
+                }
+                if let Some(output) = run_with_dmq(
+                    &dir,
+                    &format!("{stub_id}\nINSTALL_DMQ='false'\nDMQ_HOST_ADDR=''\ncheck_variables"),
+                ) {
+                    assert_eq!("exit=0\n", output);
+                }
+            }
+
+            #[test]
+            fn pass_for_the_generated_script_that_does_not_install_the_dmq_node() {
+                let script_path = write_script(&test_dir!(), &script(&full_store()));
+
+                let output = run_sourced(
+                    &script_path,
+                    "id() { :; }\nstatus=0\n( check_variables ) 2>&1 || status=$?\necho \"exit=$status\"",
+                );
+
+                if let Some(output) = output {
+                    assert_eq!("exit=0\n", output);
+                }
+            }
+        }
+
+        mod binary {
+            use super::*;
+
+            /// Commands building a release tarball of the DMQ node whose binary runs the given
+            /// shell command, and stubbing `curl` to download it, and `systemctl` with an active
+            /// DMQ node
+            fn release_stubs(binary_command: &str) -> String {
+                format!(
+                    "WORK_DIR=\"$DMQ_INSTALL_DIR/work\"\n\
+                     release=\"$DMQ_INSTALL_DIR/release\"\n\
+                     mkdir -p \"$WORK_DIR\" \"$release/result/bin\"\n\
+                     printf '#!/bin/sh\\n{binary_command}\\n' >\"$release/result/bin/dmq-node\"\n\
+                     chmod +x \"$release/result/bin/dmq-node\"\n\
+                     tar -czf \"$release/dmq-node-linux.tar.gz\" -C \"$release\" result\n\
+                     curl() {{ echo \"curl $*\"; cp \"$release/dmq-node-linux.tar.gz\" \"${{@: -1}}\"; }}\n\
+                     systemctl() {{ echo \"systemctl $*\"; }}\n"
+                )
+            }
+
+            #[test]
+            fn is_downloaded_and_verified_before_the_running_dmq_node_is_stopped() {
+                let dir = test_dir!();
+
+                let Some(output) = run_with_dmq(
+                    &dir,
+                    &format!(
+                        "{}dmq_install_binary",
+                        release_stubs("echo \"dmq-node version: 0.8.0.0\"")
+                    ),
+                ) else {
+                    return;
+                };
+
+                assert_eq!(
+                    format!(
+                        "[mithril-signer-setup] Downloading the DMQ node 0.8.0.0\n\
+                         curl --proto =https --tlsv1.2 --fail -sSL \
+                         https://github.com/IntersectMBO/dmq-node/releases/download/0.8.0.0/dmq-node-linux.tar.gz \
+                         -o {dir}/work/dmq-node/dmq-node.tar.gz\n\
+                         [mithril-signer-setup] Downloaded dmq-node version: 0.8.0.0\n\
+                         systemctl is-active --quiet dmq-bp\n\
+                         [mithril-signer-setup] Stopping the service dmq-bp\n\
+                         systemctl stop dmq-bp\n\
+                         [mithril-signer-setup] Installed {dir}/dmq-node\n\
+                         exit=0\n",
+                        dir = dir.display()
+                    ),
+                    output
+                );
+                assert!(dir.join("dmq-node").exists());
+            }
+
+            #[test]
+            fn that_does_not_run_leaves_the_running_dmq_node_untouched() {
+                let dir = test_dir!();
+
+                let Some(output) = run_with_dmq(
+                    &dir,
+                    &format!("{}dmq_install_binary", release_stubs("exit 1")),
+                ) else {
+                    return;
+                };
+
+                assert!(
+                    output.ends_with(
+                        "[mithril-signer-setup] Error: The downloaded DMQ node does not run on this host\nexit=1\n"
+                    ),
+                    "{output}"
+                );
+                assert!(!output.contains("systemctl"), "{output}");
+                assert!(!dir.join("dmq-node").exists());
+            }
         }
     }
 
