@@ -26,19 +26,28 @@ use crate::database::record::{
 /// In-memory sqlite database without foreign key support with migrations applied
 pub fn main_db_connection() -> StdResult<SqliteConnection> {
     let builder = ConnectionBuilder::open_memory();
-    build_main_db_connection(builder)
+    build_main_db_connection(builder, &[ConnectionOptions::ForceDisableForeignKeys])
+}
+
+/// In-memory sqlite database with foreign key support with migrations applied
+pub fn main_db_connection_with_foreign_keys() -> StdResult<SqliteConnection> {
+    let builder = ConnectionBuilder::open_memory();
+    build_main_db_connection(builder, &[ConnectionOptions::EnableForeignKeys])
 }
 
 /// File sqlite database without foreign key support with migrations applied and WAL activated
 pub fn main_db_file_connection(db_path: &Path) -> StdResult<SqliteConnection> {
     let builder = ConnectionBuilder::open_file(db_path)
         .with_options(&[ConnectionOptions::EnableWriteAheadLog]);
-    build_main_db_connection(builder)
+    build_main_db_connection(builder, &[ConnectionOptions::ForceDisableForeignKeys])
 }
 
-fn build_main_db_connection(connection_builder: ConnectionBuilder) -> StdResult<SqliteConnection> {
+fn build_main_db_connection(
+    connection_builder: ConnectionBuilder,
+    connection_options: &[ConnectionOptions],
+) -> StdResult<SqliteConnection> {
     let connection = connection_builder
-        .with_options(&[ConnectionOptions::ForceDisableForeignKeys])
+        .with_options(connection_options)
         .with_migrations(crate::database::migration::get_migrations())
         .build()?;
     Ok(connection)
