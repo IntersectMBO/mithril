@@ -237,6 +237,10 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
+    use crate::setups::signer::{
+        CARDANO_SHELLEY_GENESIS_FILE, DMQ_HOST_ADDR, DMQ_NETWORK_MAGIC, DMQ_NODE_SOCKET_PATH,
+        DMQ_PORT, DMQ_RELAY_PEERS, DMQ_VERSION, INSTALL_DMQ,
+    };
     use crate::store::Origin;
     use crate::test_dir;
 
@@ -246,6 +250,27 @@ mod tests {
 
     /// Store keys used by the script only, not passed to the signer service
     const SCRIPT_KEYS: &[&str] = &[SERVICE_USER, MITHRIL_DISTRIBUTION];
+
+    /// Store keys of the DMQ node, not generated yet (step B5 of the DMQ node setup)
+    const NOT_GENERATED_DMQ_KEYS: &[&str] = &[
+        INSTALL_DMQ,
+        DMQ_VERSION,
+        DMQ_NODE_SOCKET_PATH,
+        DMQ_NETWORK_MAGIC,
+        CARDANO_SHELLEY_GENESIS_FILE,
+        DMQ_HOST_ADDR,
+        DMQ_PORT,
+        DMQ_RELAY_PEERS,
+    ];
+
+    /// Keys of the signer schema that the script is generated from
+    fn generated_schema_keys() -> Vec<&'static str> {
+        signer_schema()
+            .iter()
+            .map(|spec| spec.key)
+            .filter(|key| !NOT_GENERATED_DMQ_KEYS.contains(key))
+            .collect()
+    }
 
     /// Expected script for [full_store], regenerated with `UPDATE_GOLDEN_FILES=1`
     const GOLDEN_SCRIPT_PATH: &str = "src/setups/signer/mithril-signer-setup.golden.sh";
@@ -345,18 +370,15 @@ mod tests {
                     Variable::Constant { .. } => None,
                 })
                 .collect();
-            let schema_keys: Vec<&str> = signer_schema().iter().map(|spec| spec.key).collect();
-
-            assert_eq!(schema_keys, section_keys);
+            assert_eq!(generated_schema_keys(), section_keys);
         }
 
         #[test]
         fn every_key_of_the_signer_schema_is_either_passed_to_the_signer_or_used_by_the_script() {
-            for spec in signer_schema() {
+            for key in generated_schema_keys() {
                 assert!(
-                    SIGNER_ENV_KEYS.contains(&spec.key) != SCRIPT_KEYS.contains(&spec.key),
-                    "'{}' must be in exactly one of SIGNER_ENV_KEYS and SCRIPT_KEYS",
-                    spec.key
+                    SIGNER_ENV_KEYS.contains(&key) != SCRIPT_KEYS.contains(&key),
+                    "'{key}' must be in exactly one of SIGNER_ENV_KEYS and SCRIPT_KEYS"
                 );
             }
         }
