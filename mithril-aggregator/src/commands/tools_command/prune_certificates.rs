@@ -6,7 +6,10 @@ use config::{ConfigBuilder, Map, Value, builder::DefaultState};
 use serde::Deserialize;
 use slog::{Logger, debug};
 
-use mithril_common::{StdResult, entities::Certificate};
+use mithril_common::{
+    StdResult,
+    entities::{Certificate, HexEncodedGenesisVerificationKey},
+};
 use mithril_doc::{Documenter, StructDoc};
 use mithril_persistence::sqlite::{
     ConnectionExtensions, SqliteCleaner, SqliteCleaningTask, SqliteConnection,
@@ -23,6 +26,17 @@ pub struct PruneCertificatesCommandConfiguration {
     /// Directory to store aggregator databases
     #[example = "`./mithril-aggregator/stores`"]
     pub data_stores_directory: PathBuf,
+
+    /// Genesis verification key
+    pub genesis_verification_key: HexEncodedGenesisVerificationKey,
+
+    /// URL of the signed circuit verification key registry enforced on the certificates whose
+    /// aggregate signature type requires it.
+    ///
+    /// A `file://` URL reads the registry from a local file (tests and local deployments). An
+    /// empty URL means no registry source.
+    #[example = "`https://raw.githubusercontent.com/IntersectMBO/mithril/main/mithril-infra/configuration/release-mainnet/circuit-verification-key-registry.json`"]
+    pub circuit_verification_key_registry_url: Option<String>,
 }
 
 impl ConfigurationSource for PruneCertificatesCommandConfiguration {
@@ -32,6 +46,16 @@ impl ConfigurationSource for PruneCertificatesCommandConfiguration {
 
     fn data_stores_directory(&self) -> PathBuf {
         self.data_stores_directory.clone()
+    }
+
+    fn genesis_verification_key(&self) -> HexEncodedGenesisVerificationKey {
+        self.genesis_verification_key.clone()
+    }
+
+    fn circuit_verification_key_registry_url(&self) -> Option<String> {
+        self.circuit_verification_key_registry_url
+            .clone()
+            .filter(|url| !url.is_empty())
     }
 }
 
@@ -72,11 +96,19 @@ impl PruneCertificatesCommand {
         eprintln!("WARNING: It is strongly recommended to backup the database beforehand");
         eprintln!();
 
-        let connection = DependenciesBuilder::new(root_logger.clone(), Arc::new(config))
+        let mut dependencies_builder =
+            DependenciesBuilder::new(root_logger.clone(), Arc::new(config));
+        let connection = dependencies_builder
             .create_tools_command_container()
             .await
             .with_context(|| "Failed to create the tools command dependencies container")?
             .db_connection;
+        // Built before pruning, so that an invalid configuration is detected before any change
+        let certificate_verifier = dependencies_builder
+            .get_certificate_verifier()
+            .await
+            .with_context(|| "Failed to create the certificate verifier")?;
+
         let latest_certificate = CertificateRepository::new(connection.clone())
             .get_latest_certificates::<Certificate>(1)
             .await?
@@ -110,6 +142,14 @@ impl PruneCertificatesCommand {
             "Pruned {} certificates and {} signed entities",
             summary.certificates, summary.signed_entities
         );
+
+        println!("Verifying the certificate chain");
+        certificate_verifier
+            .verify_certificate_chain(latest_certificate)
+            .await
+            .with_context(|| {
+                "The certificate chain is invalid after pruning, restore the database from its backup"
+            })?;
 
         println!("Vacuuming the database, this can take a while");
         SqliteCleaner::new(&connection)
@@ -146,7 +186,10 @@ impl PruneCertificatesCommand {
 mod tests {
     use std::path::Path;
 
-    use mithril_common::{temp_dir_create, test::builder::CertificateChainBuilder};
+    use mithril_common::{
+        crypto_helper::GenesisEd25519Signer, temp_dir_create,
+        test::builder::CertificateChainBuilder,
+    };
 
     use crate::database::{
         query::GetCertificateRecordQuery,
@@ -170,12 +213,27 @@ mod tests {
     }
 
     async fn execute(stores_directory: &Path, dry_run: bool) -> StdResult<()> {
+        let genesis_verifier =
+            GenesisEd25519Signer::create_deterministic_signer().create_verifier();
+        let genesis_verification_key =
+            genesis_verifier.to_verification_key().to_json_hex().unwrap();
+        execute_with_genesis_key(stores_directory, dry_run, &genesis_verification_key).await
+    }
+
+    async fn execute_with_genesis_key(
+        stores_directory: &Path,
+        dry_run: bool,
+        genesis_verification_key: &str,
+    ) -> StdResult<()> {
+        let config_builder = config::Config::builder()
+            .set_override("genesis_verification_key", genesis_verification_key)
+            .unwrap();
         PruneCertificatesCommand {
             stores_directory: stores_directory.to_path_buf(),
             retention: 3,
             dry_run,
         }
-        .execute(TestLogger::stdout(), config::Config::builder())
+        .execute(TestLogger::stdout(), config_builder)
         .await
     }
 
@@ -277,6 +335,39 @@ mod tests {
 
         assert!(
             error.to_string().contains("No certificate found"),
+            "unexpected error: {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn fail_without_vacuuming_if_the_certificate_chain_is_invalid_after_pruning() {
+        let stores_directory = temp_dir_create!();
+        create_database(&stores_directory);
+        main_db_file_connection(&database_path(&stores_directory))
+            .unwrap()
+            .execute("update certificate set network = 'tampered' where epoch = 4")
+            .unwrap();
+        let size_before = database_file_size(&stores_directory);
+
+        let error = execute(&stores_directory, false).await.unwrap_err();
+
+        assert!(
+            error.to_string().contains("restore the database from its backup"),
+            "unexpected error: {error:?}"
+        );
+        assert_eq!(size_before, database_file_size(&stores_directory));
+    }
+
+    #[tokio::test]
+    async fn fail_before_reading_the_certificates_if_the_genesis_verification_key_is_invalid() {
+        let stores_directory = temp_dir_create!();
+
+        let error = execute_with_genesis_key(&stores_directory, false, "invalid")
+            .await
+            .unwrap_err();
+
+        assert!(
+            format!("{error:?}").contains("genesis verification key"),
             "unexpected error: {error:?}"
         );
     }

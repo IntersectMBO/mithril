@@ -71,6 +71,9 @@ pub enum ToolsSubCommand {
     /// distributions, and the first certificate of each signed entity type in each epoch are
     /// always kept.
     ///
+    /// After pruning, the certificate chain is verified from the latest certificate: if it is
+    /// invalid the command fails and the database must be restored from its backup.
+    ///
     /// Must not be run while the aggregator is running. Since it will modify the aggregator SQLite
     /// database it's strongly recommended to back up it before running this command.
     ///
