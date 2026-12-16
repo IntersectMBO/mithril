@@ -430,8 +430,8 @@ Usage: sudo $0 [install | uninstall]
   install    Install or upgrade the components, write their services from the values at the
              top of the script and (re)start them (default)
   uninstall  Stop and disable the services of the components, and remove their systemd units.
-             The binaries in $MITHRIL_INSTALL_DIR and the signer stores in
-             $DATA_STORES_DIRECTORY are kept
+             The binaries and files in $MITHRIL_INSTALL_DIR and $DMQ_INSTALL_DIR, and the
+             signer stores in $DATA_STORES_DIRECTORY are kept
 EOF
 }
 
@@ -460,7 +460,7 @@ uninstall_components() {
   signer_uninstall
   dmq_uninstall
   systemctl daemon-reload
-  log "Uninstalled. Kept the binaries in $MITHRIL_INSTALL_DIR and the signer stores in $DATA_STORES_DIRECTORY"
+  log "Uninstalled. Kept $MITHRIL_INSTALL_DIR, $DMQ_INSTALL_DIR and the signer stores in $DATA_STORES_DIRECTORY"
 }
 
 main() {

@@ -42,13 +42,23 @@ ENABLE_METRICS_SERVER='true'
 METRICS_SERVER_IP='0.0.0.0'  # optional: Metrics server IP
 METRICS_SERVER_PORT='9090'  # optional: Metrics server port
 
+# -- DMQ node of the block producer, required when INSTALL_DMQ is true
+DMQ_VERSION='0.8.0.0'  # DMQ node version
+DMQ_INSTALL_DIR='/opt/dmq'
+DMQ_NODE_SOCKET_PATH='/dmq/ipc/node.socket'  # DMQ node socket path
+DMQ_NETWORK_MAGIC='2147483649'  # DMQ network magic
+CARDANO_SHELLEY_GENESIS_FILE='/cardano/config/shelley-genesis.json'  # Shelley genesis file
+DMQ_HOST_ADDR='192.168.1.60'  # DMQ host address
+DMQ_PORT='6161'  # DMQ port
+DMQ_RELAY_PEERS='192.168.1.30:6161'  # DMQ relay peers
+
 # -- Variables passed to the signer service, when not empty
 SIGNER_ENV_VARS=('CARDANO_NODE_SOCKET_PATH' 'DB_DIRECTORY' 'NETWORK' 'NETWORK_MAGIC' 'CARDANO_CLI_PATH' 'KES_SECRET_KEY_PATH' 'OPERATIONAL_CERTIFICATE_PATH' 'AGGREGATOR_ENDPOINT' 'RELAY_ENDPOINT' 'ERA_READER_ADAPTER_TYPE' 'ERA_READER_ADAPTER_PARAMS' 'PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG' 'DATA_STORES_DIRECTORY' 'STORE_RETENTION_LIMIT' 'RUN_INTERVAL' 'ENABLE_METRICS_SERVER' 'METRICS_SERVER_IP' 'METRICS_SERVER_PORT')
-SIGNER_DMQ_ENV_VARS=()
+SIGNER_DMQ_ENV_VARS=('DMQ_NODE_SOCKET_PATH' 'DMQ_NETWORK_MAGIC')
 
 # -- Components
 INSTALL_SIGNER='true'
-INSTALL_DMQ='false'  # the values of the DMQ node are not generated yet
+INSTALL_DMQ='true'
 
 #######################################################################
 # Do not edit below this line                                         #
@@ -466,8 +476,8 @@ Usage: sudo $0 [install | uninstall]
   install    Install or upgrade the components, write their services from the values at the
              top of the script and (re)start them (default)
   uninstall  Stop and disable the services of the components, and remove their systemd units.
-             The binaries in $MITHRIL_INSTALL_DIR and the signer stores in
-             $DATA_STORES_DIRECTORY are kept
+             The binaries and files in $MITHRIL_INSTALL_DIR and $DMQ_INSTALL_DIR, and the
+             signer stores in $DATA_STORES_DIRECTORY are kept
 EOF
 }
 
@@ -496,7 +506,7 @@ uninstall_components() {
   signer_uninstall
   dmq_uninstall
   systemctl daemon-reload
-  log "Uninstalled. Kept the binaries in $MITHRIL_INSTALL_DIR and the signer stores in $DATA_STORES_DIRECTORY"
+  log "Uninstalled. Kept $MITHRIL_INSTALL_DIR, $DMQ_INSTALL_DIR and the signer stores in $DATA_STORES_DIRECTORY"
 }
 
 main() {
