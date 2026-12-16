@@ -124,12 +124,12 @@ mod tests {
 
     use anyhow::anyhow;
 
-    use crate::discovery::cardano::{CardanoDiscovery, CardanoDiscoveryError};
+    use crate::discovery::cardano::{CardanoDiscovery, CardanoDiscoveryError, NodeRole};
     use crate::guessing::{CardanoNetwork, SignerGuessedConfig};
     use crate::setups::signer::{
         AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
-        DMQ_NETWORK_MAGIC, DMQ_VERSION, ENABLE_METRICS_SERVER, METRICS_SERVER_IP, NETWORK,
-        NETWORK_MAGIC, OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
+        DMQ_NETWORK_MAGIC, DMQ_VERSION, ENABLE_METRICS_SERVER, INSTALL_DMQ, METRICS_SERVER_IP,
+        NETWORK, NETWORK_MAGIC, OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
     };
     use crate::store::{Entry, Origin};
     use crate::test_dir;
@@ -344,6 +344,8 @@ mod tests {
             .await
             .unwrap();
 
+        // Without a network, there is no DMQ network to install a DMQ node on
+        store.set(INSTALL_DMQ, "false", Origin::Guessed);
         assert_eq!(apply_defaults(&signer_schema(), store), guessed);
         assert_eq!(Vec::<CardanoNetwork>::new(), guesser.guessed_networks());
     }
@@ -393,6 +395,10 @@ mod tests {
             let store = guess_for(&[(NETWORK, "preview")]).await;
 
             assert_eq!(
+                Some(("true".to_string(), Origin::Default)),
+                entry(&store, INSTALL_DMQ)
+            );
+            assert_eq!(
                 Some(("0.9.1.0".to_string(), Origin::Guessed)),
                 entry(&store, DMQ_VERSION)
             );
@@ -417,7 +423,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn guess_falls_back_on_the_default_dmq_version_without_network() {
+        async fn guess_does_not_install_dmq_without_network() {
             let store = guess_for(&[(NETWORK, "private")]).await;
 
             assert_eq!(
@@ -425,6 +431,39 @@ mod tests {
                 entry(&store, DMQ_VERSION)
             );
             assert_eq!(None, entry(&store, DMQ_NETWORK_MAGIC));
+            assert_eq!(
+                Some(("false".to_string(), Origin::Guessed)),
+                entry(&store, INSTALL_DMQ)
+            );
+        }
+
+        #[tokio::test]
+        async fn guess_keeps_install_dmq_set_by_the_user_on_a_private_network() {
+            let store = guess_for(&[(NETWORK_MAGIC, "4"), (INSTALL_DMQ, "true")]).await;
+
+            assert_eq!(
+                Some(("true".to_string(), Origin::User)),
+                entry(&store, INSTALL_DMQ)
+            );
+        }
+
+        #[tokio::test]
+        async fn guess_keeps_install_dmq_off_for_a_discovered_relay() {
+            let handler = handler_discovering(|| {
+                Ok(CardanoDiscovery {
+                    role: NodeRole::Relay,
+                    network: Some(CardanoNetwork::Preview),
+                    ..CardanoDiscovery::dummy()
+                })
+            });
+            let discovered = handler.discover().await.unwrap();
+
+            let store = handler.guess(discovered).await.unwrap();
+
+            assert_eq!(
+                Some(("false".to_string(), Origin::Discovered)),
+                entry(&store, INSTALL_DMQ)
+            );
         }
 
         #[tokio::test]
@@ -445,6 +484,20 @@ mod tests {
                 entry(&store, DMQ_VERSION)
             );
             assert_eq!(None, entry(&store, DMQ_NETWORK_MAGIC));
+            assert_eq!(
+                Some(("false".to_string(), Origin::Guessed)),
+                entry(&store, INSTALL_DMQ)
+            );
+
+            // And back to a public network
+            let mut store = store;
+            store.set(NETWORK_MAGIC, "2", Origin::User);
+            let store = handler.guess(store).await.unwrap();
+
+            assert_eq!(
+                Some(("true".to_string(), Origin::Default)),
+                entry(&store, INSTALL_DMQ)
+            );
         }
     }
 

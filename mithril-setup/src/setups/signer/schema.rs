@@ -85,6 +85,9 @@ pub const DMQ_HOST_ADDR: &str = "dmq_host_addr";
 /// Key of the port the DMQ node listens on
 pub const DMQ_PORT: &str = "dmq_port";
 
+/// Port a DMQ node listens on by default, the one of the manual
+pub const DEFAULT_DMQ_PORT: &str = "6161";
+
 /// Key of the DMQ nodes of the relays of the block producer, its peers
 pub const DMQ_RELAY_PEERS: &str = "dmq_relay_peers";
 
@@ -325,7 +328,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             description: "Listening port of the DMQ node",
             presence: Presence::Optional,
             rules: vec![integer_between(1, u16::MAX as u64)],
-            default: Some("6161"),
+            default: Some(DEFAULT_DMQ_PORT),
         },
         FieldSpec {
             key: DMQ_RELAY_PEERS,
