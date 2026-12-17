@@ -2,10 +2,11 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use anyhow::Context;
 use clap::Parser;
-use config::{ConfigBuilder, Map, Value, builder::DefaultState};
+use config::{ConfigBuilder, Map, Source, Value, builder::DefaultState};
 use serde::Deserialize;
 use slog::{Logger, debug};
 
+use mithril_cli_helper::{register_config_value, register_config_value_option};
 use mithril_common::{
     StdResult,
     entities::{Epoch, HexEncodedGenesisVerificationKey},
@@ -61,9 +62,12 @@ impl ConfigurationSource for PruneCertificatesCommandConfiguration {
 /// Prune certificates command.
 #[derive(Parser, Debug, Clone)]
 pub struct PruneCertificatesCommand {
-    /// Stores directory
-    #[clap(long, env = "STORES_DIRECTORY")]
-    stores_directory: PathBuf,
+    /// Directory of the aggregator databases
+    ///
+    /// Defaults to the `data_stores_directory` of the configuration, which can be set with the
+    /// `DATA_STORES_DIRECTORY` environment variable.
+    #[clap(long = "stores-directory")]
+    data_stores_directory: Option<PathBuf>,
 
     /// Number of epochs, before the epoch of the latest certificate, for which all the
     /// certificates are kept
@@ -75,6 +79,26 @@ pub struct PruneCertificatesCommand {
     dry_run: bool,
 }
 
+impl Source for PruneCertificatesCommand {
+    fn clone_into_box(&self) -> Box<dyn Source + Send + Sync> {
+        Box::new(self.clone())
+    }
+
+    fn collect(&self) -> Result<Map<String, Value>, config::ConfigError> {
+        let mut result = Map::new();
+        let namespace = "clap arguments".to_string();
+
+        register_config_value_option!(
+            result,
+            &namespace,
+            self.data_stores_directory,
+            |v: PathBuf| format!("{}", v.to_string_lossy())
+        );
+
+        Ok(result)
+    }
+}
+
 impl PruneCertificatesCommand {
     pub async fn execute(
         &self,
@@ -82,10 +106,7 @@ impl PruneCertificatesCommand {
         config_builder: ConfigBuilder<DefaultState>,
     ) -> StdResult<()> {
         let config: PruneCertificatesCommandConfiguration = config_builder
-            .set_override(
-                "data_stores_directory",
-                self.stores_directory.to_string_lossy().to_string(),
-            )?
+            .add_source(self.clone())
             .build()
             .with_context(|| "configuration build error")?
             .try_deserialize()
@@ -94,6 +115,11 @@ impl PruneCertificatesCommand {
         eprintln!("WARNING: The mithril aggregator must be stopped before running this command");
         eprintln!("WARNING: It is strongly recommended to backup the database beforehand");
         eprintln!();
+
+        println!(
+            "Stores directory: {}",
+            config.data_stores_directory.display()
+        );
 
         let mut dependencies_builder =
             DependenciesBuilder::new(root_logger.clone(), Arc::new(config));
@@ -116,10 +142,7 @@ impl PruneCertificatesCommand {
         );
 
         let Some(reference_epoch) = pruner.latest_certificate_epoch().await? else {
-            println!(
-                "Nothing to prune: no certificate in the database of the stores directory: {}",
-                self.stores_directory.display()
-            );
+            println!("Nothing to prune: no certificate in the database");
             return Ok(());
         };
         println!(
@@ -209,7 +232,7 @@ mod tests {
     const PRUNABLE_CERTIFICATES: usize = 2;
 
     fn parse(args: &[&str]) -> Result<PruneCertificatesCommand, clap::Error> {
-        let base_args = ["tools", "prune-certificates", "--stores-directory", "stores"];
+        let base_args = ["tools", "prune-certificates"];
         ToolsCommand::try_parse_from(base_args.iter().chain(args)).map(|cmd| match cmd.subcommand {
             ToolsSubCommand::PruneCertificates(cmd) => cmd,
             other => panic!("unexpected subcommand: {other:?}"),
@@ -233,7 +256,7 @@ mod tests {
             .set_override("genesis_verification_key", genesis_verification_key)
             .unwrap();
         PruneCertificatesCommand {
-            stores_directory: stores_directory.to_path_buf(),
+            data_stores_directory: Some(stores_directory.to_path_buf()),
             retention: 3,
             dry_run,
         }
@@ -279,10 +302,30 @@ mod tests {
     }
 
     #[test]
+    fn stores_directory_argument_is_optional_and_overrides_the_configuration() {
+        fn configured_stores_directory(args: &[&str]) -> String {
+            config::Config::builder()
+                .set_default("data_stores_directory", "from_config")
+                .unwrap()
+                .add_source(parse(args).unwrap())
+                .build()
+                .unwrap()
+                .get_string("data_stores_directory")
+                .unwrap()
+        }
+
+        assert_eq!("from_config", configured_stores_directory(&[]));
+        assert_eq!(
+            "from_cli",
+            configured_stores_directory(&["--stores-directory", "from_cli"])
+        );
+    }
+
+    #[test]
     fn by_default_prune_with_a_retention_of_five_epochs() {
         let cmd = parse(&[]).unwrap();
 
-        assert_eq!(PathBuf::from("stores"), cmd.stores_directory);
+        assert_eq!(None, cmd.data_stores_directory);
         assert_eq!(5, cmd.retention);
         assert!(!cmd.dry_run);
     }
