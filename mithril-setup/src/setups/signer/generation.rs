@@ -8,12 +8,12 @@ use crate::generation::{GenerationError, ShellVariables, render, shell_quote};
 use crate::schema::{FieldSpec, Presence};
 use crate::setups::signer::{
     AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, CARDANO_SHELLEY_GENESIS_FILE,
-    DATA_STORES_DIRECTORY, DB_DIRECTORY, DMQ_HOST_ADDR, DMQ_NETWORK_MAGIC, DMQ_NODE_SOCKET_PATH,
-    DMQ_PORT, DMQ_RELAY_PEERS, DMQ_VERSION, ENABLE_METRICS_SERVER, ERA_READER_ADAPTER_PARAMS,
-    ERA_READER_ADAPTER_TYPE, INSTALL_DMQ, KES_SECRET_KEY_PATH, METRICS_SERVER_IP,
-    METRICS_SERVER_PORT, MITHRIL_DISTRIBUTION, NETWORK, NETWORK_MAGIC,
-    OPERATIONAL_CERTIFICATE_PATH, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG, RELAY_ENDPOINT,
-    RUN_INTERVAL, SERVICE_USER, STORE_RETENTION_LIMIT, signer_schema,
+    DATA_STORES_DIRECTORY, DB_DIRECTORY, DMQ_HOST_ADDR, DMQ_INSTALL_DIR, DMQ_NETWORK_MAGIC,
+    DMQ_NODE_SOCKET_PATH, DMQ_PORT, DMQ_RELAY_PEERS, DMQ_VERSION, ENABLE_METRICS_SERVER,
+    ERA_READER_ADAPTER_PARAMS, ERA_READER_ADAPTER_TYPE, INSTALL_DMQ, KES_SECRET_KEY_PATH,
+    METRICS_SERVER_IP, METRICS_SERVER_PORT, MITHRIL_DISTRIBUTION, MITHRIL_INSTALL_DIR, NETWORK,
+    NETWORK_MAGIC, OPERATIONAL_CERTIFICATE_PATH, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
+    RELAY_ENDPOINT, RUN_INTERVAL, SERVICE_USER, STORE_RETENTION_LIMIT, signer_schema,
 };
 use crate::store::Store;
 
@@ -22,7 +22,7 @@ pub const SIGNER_SETUP_SCRIPT_NAME: &str = "mithril-signer-setup.sh";
 
 /// Template of the setup script, with the `{{GENERATED_BY}}`, `{{VARIABLES}}` and
 /// `{{REQUIRED_VARS}}` placeholders
-const SIGNER_SETUP_TEMPLATE: &str = include_str!("mithril-signer-setup.sh");
+const SIGNER_SETUP_TEMPLATE: &str = include_str!("mithril-signer-setup.template.sh");
 
 /// Store keys passed to the signer service, as environment variables named after them
 const SIGNER_ENV_KEYS: &[&str] = &[
@@ -66,13 +66,11 @@ enum Variable {
     /// The script requires it when the DMQ node is installed, so it is not commented as optional.
     DmqKey(&'static str),
 
-    /// A value fixed by the generator
+    /// A value fixed by the generator, that the script checks is not empty, see `REQUIRED_VARS`
     Constant {
         name: &'static str,
         value: &'static str,
         comment: Option<&'static str>,
-        /// Whether the script checks that the value is not empty, see `REQUIRED_VARS`
-        required: bool,
         passed_to_signer: bool,
     },
 }
@@ -84,13 +82,7 @@ const SIGNER_SECTIONS: &[(&str, &[Variable])] = &[
         &[
             Variable::Key(SERVICE_USER),
             Variable::Key(MITHRIL_DISTRIBUTION),
-            Variable::Constant {
-                name: "MITHRIL_INSTALL_DIR",
-                value: "/opt/mithril",
-                comment: None,
-                required: true,
-                passed_to_signer: false,
-            },
+            Variable::Key(MITHRIL_INSTALL_DIR),
         ],
     ),
     (
@@ -106,7 +98,6 @@ const SIGNER_SECTIONS: &[(&str, &[Variable])] = &[
                 name: "CARDANO_CLI_PATH",
                 value: "cardano-cli",
                 comment: Some("required by the signer configuration, unused with Pallas"),
-                required: true,
                 passed_to_signer: true,
             },
             Variable::Key(KES_SECRET_KEY_PATH),
@@ -139,14 +130,7 @@ const SIGNER_SECTIONS: &[(&str, &[Variable])] = &[
         &[
             // `install_dmq` is rendered with the other components, see [COMPONENTS_SECTION]
             Variable::DmqKey(DMQ_VERSION),
-            // The script checks it with the other DMQ node values, see `DMQ_REQUIRED_VARS`
-            Variable::Constant {
-                name: "DMQ_INSTALL_DIR",
-                value: "/opt/dmq",
-                comment: None,
-                required: false,
-                passed_to_signer: false,
-            },
+            Variable::DmqKey(DMQ_INSTALL_DIR),
             Variable::DmqKey(DMQ_NODE_SOCKET_PATH),
             Variable::DmqKey(DMQ_NETWORK_MAGIC),
             Variable::DmqKey(CARDANO_SHELLEY_GENESIS_FILE),
@@ -165,7 +149,6 @@ const COMPONENTS_SECTION: (&str, &[Variable]) = (
             name: "INSTALL_SIGNER",
             value: "true",
             comment: None,
-            required: true,
             passed_to_signer: false,
         },
         Variable::Key(INSTALL_DMQ),
@@ -245,13 +228,10 @@ fn render_signer_setup_script(
                     name,
                     value,
                     comment,
-                    required,
                     passed_to_signer,
                 } => {
                     variables.variable(name, value, *comment);
-                    if *required {
-                        required_vars.push(name.to_string());
-                    }
+                    required_vars.push(name.to_string());
                     if *passed_to_signer {
                         signer_env_vars.push(name.to_string());
                     }
@@ -298,8 +278,10 @@ mod tests {
     const SCRIPT_KEYS: &[&str] = &[
         SERVICE_USER,
         MITHRIL_DISTRIBUTION,
+        MITHRIL_INSTALL_DIR,
         INSTALL_DMQ,
         DMQ_VERSION,
+        DMQ_INSTALL_DIR,
         CARDANO_SHELLEY_GENESIS_FILE,
         DMQ_HOST_ADDR,
         DMQ_PORT,
@@ -327,6 +309,7 @@ mod tests {
         for (key, value) in [
             (SERVICE_USER, "cardano"),
             (MITHRIL_DISTRIBUTION, "latest"),
+            (MITHRIL_INSTALL_DIR, "/opt/mithril"),
             (CARDANO_NODE_SOCKET_PATH, "/cardano/ipc/node.socket"),
             (DB_DIRECTORY, "/cardano/db"),
             (NETWORK, "preprod"),
@@ -354,6 +337,7 @@ mod tests {
             (METRICS_SERVER_PORT, "9090"),
             (INSTALL_DMQ, "true"),
             (DMQ_VERSION, "0.8.0.0"),
+            (DMQ_INSTALL_DIR, "/opt/dmq"),
             (DMQ_NODE_SOCKET_PATH, "/dmq/ipc/node.socket"),
             (DMQ_NETWORK_MAGIC, "2147483649"),
             (
@@ -488,6 +472,7 @@ mod tests {
             let mut store = full_store();
             store.set(SERVICE_USER, "cnode", Origin::User);
             store.set(MITHRIL_DISTRIBUTION, "unstable", Origin::User);
+            store.set(MITHRIL_INSTALL_DIR, "/srv/mithril", Origin::User);
 
             let script = script(&store);
 
@@ -500,7 +485,7 @@ mod tests {
                 assignment(&script, "MITHRIL_DISTRIBUTION")
             );
             assert_eq!(
-                Some("MITHRIL_INSTALL_DIR='/opt/mithril'"),
+                Some("MITHRIL_INSTALL_DIR='/srv/mithril'"),
                 assignment(&script, "MITHRIL_INSTALL_DIR")
             );
             let signer_env_vars = signer_env_vars(&script);
@@ -602,7 +587,7 @@ mod tests {
                 vec![
                     "# -- DMQ node of the block producer, required when INSTALL_DMQ is true",
                     "DMQ_VERSION='0.8.0.0'  # DMQ node version",
-                    "DMQ_INSTALL_DIR='/opt/dmq'",
+                    "DMQ_INSTALL_DIR='/opt/dmq'  # DMQ install directory",
                     "DMQ_NODE_SOCKET_PATH='/dmq/ipc/node.socket'  # DMQ node socket path",
                     "DMQ_NETWORK_MAGIC='2147483649'  # DMQ network magic",
                     "CARDANO_SHELLEY_GENESIS_FILE='/cardano/config/shelley-genesis.json'  # Shelley genesis file",
@@ -918,6 +903,103 @@ mod tests {
             );
             assert!(!output.contains("systemctl"), "{output}");
             assert!(output.ends_with("exit=1\n"), "{output}");
+        }
+    }
+
+    mod install_directories {
+        use super::*;
+
+        /// Run the given commands after sourcing the script generated for [full_store] with the
+        /// install directories `/srv/mithril` and `/srv/dmq`, with `write_file` and `jq` stubbed
+        /// so that nothing is written outside the test directory, and return their output, or
+        /// `None` without bash
+        fn run_with_custom_directories(dir: &Path, commands: &str) -> Option<String> {
+            let mut store = full_store();
+            store.set(MITHRIL_INSTALL_DIR, "/srv/mithril", Origin::User);
+            store.set(DMQ_INSTALL_DIR, "/srv/dmq", Origin::User);
+            let script_path = write_script(dir, &script(&store));
+
+            run_sourced(
+                &script_path,
+                &format!(
+                    "write_file() {{ echo \"write_file $1\"; }}\n\
+                     jq() {{ :; }}\n\
+                     {commands}"
+                ),
+            )
+        }
+
+        /// `ExecStart` lines of the given output
+        fn exec_start_lines(output: &str) -> Vec<&str> {
+            output.lines().filter(|line| line.starts_with("ExecStart=")).collect()
+        }
+
+        #[test]
+        fn the_units_run_the_binaries_of_the_install_directories() {
+            let Some(output) = run_with_custom_directories(
+                &test_dir!(),
+                "install_systemd_unit() { printf '%s\\n' \"$2\"; }\n\
+                 signer_install_service\n\
+                 dmq_install_service",
+            ) else {
+                return;
+            };
+
+            assert_eq!(
+                vec![
+                    "ExecStart=/srv/mithril/mithril-signer -vvv",
+                    "ExecStart=/srv/dmq/dmq-node --configuration-file /srv/dmq/config-bp.json \
+                     --topology-file /srv/dmq/topology-bp.json --local-socket /dmq/ipc/node.socket \
+                     --host-addr 192.168.1.60 --port 6161",
+                ],
+                exec_start_lines(&output)
+            );
+        }
+
+        #[test]
+        fn the_dmq_files_are_written_in_the_dmq_install_directory() {
+            let Some(output) =
+                run_with_custom_directories(&test_dir!(), "dmq_write_config\ndmq_write_topology")
+            else {
+                return;
+            };
+
+            let written: Vec<&str> = output
+                .lines()
+                .filter(|line| line.starts_with("write_file "))
+                .collect();
+            assert_eq!(
+                vec![
+                    "write_file /srv/dmq/config-bp.json",
+                    "write_file /srv/dmq/topology-bp.json"
+                ],
+                written
+            );
+        }
+
+        #[test]
+        fn uninstall_names_the_install_directories_it_keeps() {
+            let dir = test_dir!();
+
+            let Some(output) = run_with_custom_directories(
+                &dir,
+                &format!(
+                    "SYSTEMD_UNITS_DIR={}\n\
+                     systemctl() {{ case \"$1\" in is-active | is-enabled) return 1 ;; esac; }}\n\
+                     main uninstall",
+                    shell_quote(&dir.display().to_string())
+                ),
+            ) else {
+                return;
+            };
+
+            assert!(
+                output.contains(
+                    "Uninstalled. Kept /srv/mithril, /srv/dmq and the signer stores in \
+                     /opt/mithril/stores"
+                ),
+                "{output}"
+            );
         }
     }
 

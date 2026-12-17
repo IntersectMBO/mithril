@@ -128,8 +128,9 @@ mod tests {
     use crate::guessing::{CardanoNetwork, SignerGuessedConfig};
     use crate::setups::signer::{
         AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
-        DMQ_NETWORK_MAGIC, DMQ_VERSION, ENABLE_METRICS_SERVER, INSTALL_DMQ, METRICS_SERVER_IP,
-        NETWORK, NETWORK_MAGIC, OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
+        DMQ_INSTALL_DIR, DMQ_NETWORK_MAGIC, DMQ_VERSION, ENABLE_METRICS_SERVER, INSTALL_DMQ,
+        METRICS_SERVER_IP, MITHRIL_INSTALL_DIR, NETWORK, NETWORK_MAGIC,
+        OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
     };
     use crate::store::{Entry, Origin};
     use crate::test_dir;
@@ -362,14 +363,18 @@ mod tests {
         };
         assert_eq!(
             (
+                default("/opt/mithril"),
                 default("/opt/mithril/stores"),
                 default("true"),
-                default("0.0.0.0")
+                default("0.0.0.0"),
+                default("/opt/dmq"),
             ),
             (
+                store.get(MITHRIL_INSTALL_DIR).cloned(),
                 store.get(DATA_STORES_DIRECTORY).cloned(),
                 store.get(ENABLE_METRICS_SERVER).cloned(),
                 store.get(METRICS_SERVER_IP).cloned(),
+                store.get(DMQ_INSTALL_DIR).cloned(),
             )
         );
     }
@@ -505,15 +510,24 @@ mod tests {
     async fn guess_keeps_the_user_values_over_the_default_ones() {
         let mut store = Store::default();
         store.set(ENABLE_METRICS_SERVER, "false", Origin::User);
+        store.set(MITHRIL_INSTALL_DIR, "/srv/mithril", Origin::User);
+        store.set(DMQ_INSTALL_DIR, "/srv/dmq", Origin::User);
 
         let store = handler().guess(store).await.unwrap();
 
-        assert_eq!(
+        let user = |value: &str| {
             Some(Entry {
-                value: "false".to_string(),
+                value: value.to_string(),
                 origin: Origin::User,
-            }),
-            store.get(ENABLE_METRICS_SERVER).cloned()
+            })
+        };
+        assert_eq!(
+            (user("false"), user("/srv/mithril"), user("/srv/dmq")),
+            (
+                store.get(ENABLE_METRICS_SERVER).cloned(),
+                store.get(MITHRIL_INSTALL_DIR).cloned(),
+                store.get(DMQ_INSTALL_DIR).cloned(),
+            )
         );
     }
 

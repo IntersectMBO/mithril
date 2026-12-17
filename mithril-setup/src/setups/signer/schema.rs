@@ -12,6 +12,9 @@ pub const SERVICE_USER: &str = "service_user";
 /// Key of the distribution of the Mithril binaries to install
 pub const MITHRIL_DISTRIBUTION: &str = "mithril_distribution";
 
+/// Key of the directory where the Mithril signer binary is installed
+pub const MITHRIL_INSTALL_DIR: &str = "mithril_install_dir";
+
 /// Key of the Cardano node socket path
 pub const CARDANO_NODE_SOCKET_PATH: &str = "cardano_node_socket_path";
 
@@ -69,6 +72,9 @@ pub const INSTALL_DMQ: &str = "install_dmq";
 
 /// Key of the version of the DMQ node to install
 pub const DMQ_VERSION: &str = "dmq_version";
+
+/// Key of the directory where the DMQ node binary and its files are installed
+pub const DMQ_INSTALL_DIR: &str = "dmq_install_dir";
 
 /// Key of the DMQ node socket path, read by the signer
 pub const DMQ_NODE_SOCKET_PATH: &str = "dmq_node_socket_path";
@@ -131,6 +137,14 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             presence: Presence::Required,
             rules: vec![no_whitespace()],
             default: Some("latest"),
+        },
+        FieldSpec {
+            key: MITHRIL_INSTALL_DIR,
+            label: "Mithril install directory",
+            description: "Directory where the signer binary is installed",
+            presence: Presence::Required,
+            rules: path_rules(),
+            default: Some("/opt/mithril"),
         },
         // Cardano node
         FieldSpec {
@@ -291,6 +305,14 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             default: Some("0.8.0.0"),
         },
         FieldSpec {
+            key: DMQ_INSTALL_DIR,
+            label: "DMQ install directory",
+            description: "Directory where the DMQ node binary and its configuration and topology files are installed",
+            presence: Presence::Optional,
+            rules: path_rules(),
+            default: Some("/opt/dmq"),
+        },
+        FieldSpec {
             key: DMQ_NODE_SOCKET_PATH,
             label: "DMQ node socket path",
             description: "Path of the IPC socket of the DMQ node, read by the signer",
@@ -353,6 +375,7 @@ mod tests {
         for (key, value) in [
             (SERVICE_USER, "cardano"),
             (MITHRIL_DISTRIBUTION, "latest"),
+            (MITHRIL_INSTALL_DIR, "/opt/mithril"),
             (CARDANO_NODE_SOCKET_PATH, "/ipc/node.socket"),
             (DB_DIRECTORY, "/cardano/db"),
             (NETWORK, "preview"),
@@ -475,6 +498,79 @@ mod tests {
         );
     }
 
+    mod install_directories {
+        use super::*;
+
+        #[test]
+        fn default_to_the_directories_of_the_manual() {
+            assert_eq!(
+                (default_entry("/opt/mithril"), default_entry("/opt/dmq")),
+                (
+                    default_value(MITHRIL_INSTALL_DIR),
+                    default_value(DMQ_INSTALL_DIR)
+                )
+            );
+        }
+
+        #[test]
+        fn mithril_install_dir_is_required() {
+            let mut store = valid_store();
+            store.unset(MITHRIL_INSTALL_DIR);
+
+            assert_eq!(
+                Err(vec![FieldError::new(
+                    MITHRIL_INSTALL_DIR,
+                    "Mithril install directory is required"
+                )]),
+                check_store(&signer_schema(), &store)
+            );
+        }
+
+        #[test]
+        fn dmq_install_dir_is_optional() {
+            let store = valid_store();
+
+            assert_eq!(None, store.get(DMQ_INSTALL_DIR));
+            assert_eq!(Ok(()), check_store(&signer_schema(), &store));
+        }
+
+        #[test]
+        fn accept_other_absolute_directories() {
+            let mut store = valid_store();
+            store.set(MITHRIL_INSTALL_DIR, "/srv/mithril", Origin::User);
+            store.set(DMQ_INSTALL_DIR, "/srv/dmq", Origin::User);
+
+            assert_eq!(Ok(()), check_store(&signer_schema(), &store));
+        }
+
+        #[test]
+        fn reject_a_relative_directory_or_a_directory_with_a_whitespace() {
+            for key in [MITHRIL_INSTALL_DIR, DMQ_INSTALL_DIR] {
+                for value in ["opt/mithril", "/opt/my mithril"] {
+                    let mut store = valid_store();
+                    store.set(key, value, Origin::User);
+
+                    assert!(
+                        check_store(&signer_schema(), &store).is_err(),
+                        "{key}={value} must be rejected"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn are_in_the_installation_and_dmq_node_groups() {
+            let keys: Vec<&str> = signer_schema().iter().map(|field| field.key).collect();
+            let position = |key| keys.iter().position(|k| *k == key).unwrap();
+
+            assert_eq!(
+                position(MITHRIL_DISTRIBUTION) + 1,
+                position(MITHRIL_INSTALL_DIR)
+            );
+            assert_eq!(position(DMQ_VERSION) + 1, position(DMQ_INSTALL_DIR));
+        }
+    }
+
     mod dmq_node {
         use super::*;
 
@@ -483,6 +579,7 @@ mod tests {
             let mut store = valid_store();
             for (key, value) in [
                 (DMQ_VERSION, "0.8.0.0"),
+                (DMQ_INSTALL_DIR, "/opt/dmq"),
                 (DMQ_NODE_SOCKET_PATH, "/dmq/ipc/node.socket"),
                 (DMQ_NETWORK_MAGIC, "2147483649"),
                 (
