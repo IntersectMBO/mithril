@@ -47,7 +47,7 @@ METRICS_SERVER_PORT='9090'  # optional: Metrics server port
 
 # -- DMQ node of the block producer, required when INSTALL_DMQ is true
 DMQ_VERSION='0.8.0.0'  # DMQ node version
-DMQ_INSTALL_DIR='/opt/dmq'
+DMQ_INSTALL_DIR='/opt/dmq'  # DMQ install directory
 DMQ_NODE_SOCKET_PATH='/dmq/ipc/node.socket'  # DMQ node socket path
 DMQ_NETWORK_MAGIC='2147483649'  # DMQ network magic
 CARDANO_SHELLEY_GENESIS_FILE='/cardano/config/shelley-genesis.json'  # Shelley genesis file
