@@ -261,7 +261,7 @@ mod tests {
                 vec!["tx_hash-3", "tx_hash-4"],
             ),
         ];
-        let up_to_block_number = BlockNumber(1000);
+        let up_to_block_number = blocks.last().unwrap().block_number;
         let transactions = into_transactions(&blocks);
 
         let (importer, repository) = {

@@ -52,17 +52,19 @@ impl ChainDataImporter for ChainDataImporterByChunk {
 
         let mut intermediate_up_to = highest_stored.unwrap_or(BlockNumber(0));
 
-        while intermediate_up_to < up_to_beacon {
+        // An empty store still needs a scan when the requested beacon is block zero.
+        loop {
             let next_up_to = (intermediate_up_to + self.chunk_size).min(up_to_beacon);
             debug!(
                 self.logger,
                 "Running Transactions import between block '{intermediate_up_to}' and '{next_up_to}'";
             );
             self.wrapped_importer.import(next_up_to).await?;
+            if next_up_to == up_to_beacon {
+                return Ok(());
+            }
             intermediate_up_to = next_up_to;
         }
-
-        Ok(())
     }
 
     async fn import_block_range_roots(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
@@ -146,7 +148,7 @@ mod tests {
             mock.expect_get().returning(move || Ok(highest_block_number));
             mock
         });
-        let wrapped_importer = create_chain_data_importer_mock(vec![up_to_beacon]);
+        let wrapped_importer = create_chain_data_importer_mock(vec![BlockNumber(0), up_to_beacon]);
 
         let importer = ChainDataImporterByChunk::new(
             highest_transaction_block_number_getter,
@@ -155,6 +157,7 @@ mod tests {
             TestLogger::stdout(),
         );
 
+        importer.import(BlockNumber(0)).await.unwrap();
         importer.import(up_to_beacon).await.unwrap();
     }
 

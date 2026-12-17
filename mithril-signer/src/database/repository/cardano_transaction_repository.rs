@@ -199,6 +199,62 @@ mod tests {
         blocks.iter().flat_map(|b| b.clone().into_transactions()).collect()
     }
 
+    fn v1_signable_builder(
+        repository: Arc<SignerCardanoChainDataRepository>,
+        blocks: Vec<ScannedBlock>,
+    ) -> CardanoTransactionsSignableBuilder<MKTreeStoreInMemory> {
+        let importer = CardanoChainDataImporter::new(
+            Arc::new(DumbBlockScanner::new().forwards(vec![blocks])),
+            repository.clone(),
+            TestLogger::stdout(),
+        );
+        let chunk_importer = ChainDataImporterByChunk::new(
+            repository.clone(),
+            Arc::new(importer),
+            BlockRange::LENGTH * 2,
+            TestLogger::stdout(),
+        );
+        CardanoTransactionsSignableBuilder::new(
+            Arc::new(SignerChainDataImporter::new(Arc::new(chunk_importer))),
+            repository,
+        )
+    }
+
+    #[tokio::test]
+    async fn v1_signing_waits_for_the_last_block_even_when_it_has_no_transactions() {
+        let pool = cardano_tx_db_connection_builder(&temp_dir_create!().join("test.db"))
+            .build_pool(1)
+            .unwrap();
+        let repository = Arc::new(SignerCardanoChainDataRepository::new(Arc::new(pool)));
+        let beacon = BlockNumber(29);
+        let blocks = (0..=28)
+            .map(|n| {
+                ScannedBlock::new(
+                    format!("block-{n}"),
+                    BlockNumber(n),
+                    SlotNumber(n),
+                    vec![format!("tx-{n}")],
+                )
+            })
+            .collect();
+        let builder = v1_signable_builder(repository.clone(), blocks);
+
+        let error = builder.compute_protocol_message(beacon).await.unwrap_err();
+        assert!(
+            error.to_string().contains("do not cover beacon 29"),
+            "{error:?}"
+        );
+
+        let last_block =
+            ScannedBlock::new("block-29", beacon, SlotNumber(29), Vec::<String>::new());
+        let retry = v1_signable_builder(repository.clone(), vec![last_block]);
+        retry.compute_protocol_message(beacon).await.unwrap();
+        assert_eq!(
+            2,
+            repository.get_all_legacy_block_range_root().unwrap().len()
+        );
+    }
+
     #[tokio::test]
     async fn retry_after_raw_blocks_are_stored_recovers_the_v1_signing_message() {
         let beacon = BlockNumber(30);
@@ -216,21 +272,7 @@ mod tests {
                 .unwrap(),
         );
         let repository = Arc::new(SignerCardanoChainDataRepository::new(pool.clone()));
-        let importer = CardanoChainDataImporter::new(
-            Arc::new(DumbBlockScanner::new().forwards(vec![blocks.to_vec()])),
-            repository.clone(),
-            TestLogger::stdout(),
-        );
-        let chunk_importer = ChainDataImporterByChunk::new(
-            repository.clone(),
-            Arc::new(importer),
-            beacon,
-            TestLogger::stdout(),
-        );
-        let builder = CardanoTransactionsSignableBuilder::<MKTreeStoreInMemory>::new(
-            Arc::new(SignerChainDataImporter::new(Arc::new(chunk_importer))),
-            repository.clone(),
-        );
+        let builder = v1_signable_builder(repository.clone(), blocks.to_vec());
         let uninterrupted = builder.compute_protocol_message(beacon).await.unwrap();
 
         // Keep the raw blocks and the first range, as if import stopped before storing the second.
@@ -351,7 +393,7 @@ mod tests {
                 vec!["tx_hash-3", "tx_hash-4"],
             ),
         ];
-        let up_to_block_number = BlockNumber(1000);
+        let up_to_block_number = blocks.last().unwrap().block_number;
         let transactions = into_transactions(&blocks);
 
         let (importer, repository) = {
