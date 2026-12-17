@@ -20,7 +20,7 @@ use crate::store::Store;
 /// Result shown once the setup script is generated
 pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
     message: "The setup script of the Mithril signer is generated",
-    command: "sudo ./mithril-signer-setup.sh install",
+    command: "./mithril-signer-setup.sh install",
 };
 
 /// Permissions of the generated setup script: executable by everyone, writable by its owner
@@ -642,9 +642,9 @@ mod tests {
     }
 
     #[test]
-    fn setup_result_runs_the_generated_script_as_root() {
+    fn setup_result_runs_the_generated_script_without_sudo() {
         assert_eq!(
-            format!("sudo ./{SIGNER_SETUP_SCRIPT_NAME} install"),
+            format!("./{SIGNER_SETUP_SCRIPT_NAME} install"),
             SIGNER_SETUP_RESULT.command
         );
     }

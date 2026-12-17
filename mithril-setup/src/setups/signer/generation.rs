@@ -407,12 +407,19 @@ mod tests {
         path
     }
 
-    /// Source the given script with bash, then run the given commands, and return their
-    /// standard output, or `None` without bash
+    /// Commands run after sourcing the script: the script runs as a user whatever the user of
+    /// the tests, and `sudo` is stubbed so that the tests never raise their privileges: it
+    /// prints its command line, then runs the command (but for `sudo -v`)
+    const AS_USER_WITH_SUDO_STUB: &str = "is_root() { return 1; }\n\
+         sudo() { echo \"sudo $*\"; if [[ \"$1\" != '-v' ]]; then \"$@\"; fi; }\n";
+
+    /// Source the given script with bash, run as a user with `sudo` stubbed (see
+    /// [AS_USER_WITH_SUDO_STUB]), then run the given commands, and return their standard output,
+    /// or `None` without bash
     fn run_sourced(script_path: &Path, commands: &str) -> Option<String> {
         let output = Command::new("bash")
             .arg("-c")
-            .arg(format!("source \"$1\"\n{commands}"))
+            .arg(format!("source \"$1\"\n{AS_USER_WITH_SUDO_STUB}{commands}"))
             .arg("bash")
             .arg(script_path)
             .output()
@@ -749,9 +756,9 @@ mod tests {
     mod commands {
         use super::*;
 
-        /// Run `main` with the given arguments in a subshell, with `check_root` and `systemctl`
-        /// stubbed and the systemd units in the given directory, and return its output (standard
-        /// and error) followed by its exit status, or `None` without bash
+        /// Run `main` with the given arguments in a subshell, as a user with `sudo` and
+        /// `systemctl` stubbed and the systemd units in the given directory, and return its
+        /// output (standard and error) followed by its exit status, or `None` without bash
         fn run_main(
             script_path: &Path,
             units_dir: &Path,
@@ -762,7 +769,6 @@ mod tests {
                 script_path,
                 &format!(
                     "SYSTEMD_UNITS_DIR='{}'\n\
-                     check_root() {{ :; }}\n\
                      systemctl() {{ {systemctl_stub} }}\n\
                      status=0\n\
                      ( main {args} ) 2>&1 || status=$?\n\
@@ -794,25 +800,34 @@ mod tests {
 
             assert_eq!(
                 format!(
-                    "systemctl is-active --quiet mithril-signer\n\
+                    "[mithril-signer-setup] Some commands change the system: they run as root through sudo\n\
+                     sudo -v\n\
+                     systemctl is-active --quiet mithril-signer\n\
                      [mithril-signer-setup] Stopping the service mithril-signer\n\
+                     sudo systemctl stop mithril-signer\n\
                      systemctl stop mithril-signer\n\
                      systemctl is-enabled --quiet mithril-signer\n\
                      [mithril-signer-setup] Disabling the service mithril-signer\n\
+                     sudo systemctl disable mithril-signer\n\
                      systemctl disable mithril-signer\n\
-                     [mithril-signer-setup] Removed the service {}\n\
+                     sudo rm -f {signer_unit}\n\
+                     [mithril-signer-setup] Removed the service {signer_unit}\n\
                      systemctl is-active --quiet dmq-bp\n\
                      [mithril-signer-setup] Stopping the service dmq-bp\n\
+                     sudo systemctl stop dmq-bp\n\
                      systemctl stop dmq-bp\n\
                      systemctl is-enabled --quiet dmq-bp\n\
                      [mithril-signer-setup] Disabling the service dmq-bp\n\
+                     sudo systemctl disable dmq-bp\n\
                      systemctl disable dmq-bp\n\
-                     [mithril-signer-setup] Removed the service {}\n\
+                     sudo rm -f {dmq_unit}\n\
+                     [mithril-signer-setup] Removed the service {dmq_unit}\n\
+                     sudo systemctl daemon-reload\n\
                      systemctl daemon-reload\n\
                      [mithril-signer-setup] Uninstalled. Kept /opt/mithril, /opt/dmq and the signer stores in /opt/mithril/stores\n\
                      exit=0\n",
-                    signer_unit_path.display(),
-                    dmq_unit_path.display()
+                    signer_unit = signer_unit_path.display(),
+                    dmq_unit = dmq_unit_path.display()
                 ),
                 output
             );
@@ -902,6 +917,193 @@ mod tests {
                 "{output}"
             );
             assert!(!output.contains("systemctl"), "{output}");
+            assert!(output.ends_with("exit=1\n"), "{output}");
+        }
+    }
+
+    mod privileges {
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::*;
+
+        /// `systemctl` stub of an installed service: active and enabled
+        const SYSTEMCTL_STUB: &str = "systemctl() { echo \"systemctl $*\"; }";
+
+        /// Run the given commands in a subshell, after sourcing the script generated for
+        /// [full_store] in the given directory, as a user with `sudo` stubbed, and return their
+        /// output (standard and error) followed by their exit status, or `None` without bash
+        fn run(dir: &Path, commands: &str) -> Option<String> {
+            let script_path = write_script(dir, &script(&full_store()));
+            run_sourced(
+                &script_path,
+                &format!(
+                    "{SYSTEMCTL_STUB}\n\
+                     status=0\n\
+                     (\n{commands}\n) 2>&1 || status=$?\n\
+                     echo \"exit=$status\""
+                ),
+            )
+        }
+
+        #[test]
+        fn the_services_are_started_through_sudo() {
+            let Some(output) = run(&test_dir!(), "signer_start_service\ndmq_start_service") else {
+                return;
+            };
+
+            assert_eq!(
+                "[mithril-signer-setup] Starting the service mithril-signer\n\
+                 sudo systemctl enable mithril-signer\n\
+                 systemctl enable mithril-signer\n\
+                 sudo systemctl restart mithril-signer\n\
+                 systemctl restart mithril-signer\n\
+                 [mithril-signer-setup] Starting the service dmq-bp\n\
+                 sudo systemctl enable dmq-bp\n\
+                 systemctl enable dmq-bp\n\
+                 sudo systemctl restart dmq-bp\n\
+                 systemctl restart dmq-bp\n\
+                 exit=0\n",
+                output
+            );
+        }
+
+        #[test]
+        fn the_status_of_a_service_is_read_without_sudo() {
+            let Some(output) = run(&test_dir!(), "signer_summary >/dev/null; dmq_summary") else {
+                return;
+            };
+
+            assert!(
+                output.contains("systemctl --no-pager status dmq-bp"),
+                "{output}"
+            );
+            assert!(
+                !output.lines().any(|line| line.starts_with("sudo")),
+                "{output}"
+            );
+        }
+
+        #[test]
+        fn a_file_is_written_as_the_user_then_installed_through_sudo() {
+            let dir = test_dir!();
+            let work_dir = dir.join("work");
+            std::fs::create_dir_all(&work_dir).unwrap();
+            let path = dir.join("config.json");
+
+            let Some(output) = run(
+                &dir,
+                &format!(
+                    "WORK_DIR={}\nwrite_file {} '{{\"key\": \"it'\\''s\"}}'",
+                    shell_quote(&work_dir.display().to_string()),
+                    shell_quote(&path.display().to_string())
+                ),
+            ) else {
+                return;
+            };
+
+            let lines: Vec<&str> = output.lines().collect();
+            assert_eq!(3, lines.len(), "{output}");
+            assert!(
+                lines[0].starts_with(&format!("sudo install -m 0644 {}/", work_dir.display()))
+                    && lines[0].ends_with(&format!(" {}.tmp", path.display())),
+                "{output}"
+            );
+            assert_eq!(
+                format!("sudo mv -f {path}.tmp {path}", path = path.display()),
+                lines[1]
+            );
+            assert_eq!("exit=0", lines[2]);
+            assert_eq!(
+                "{\"key\": \"it's\"}\n",
+                std::fs::read_to_string(&path).unwrap()
+            );
+            assert_eq!(
+                0o644,
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777
+            );
+            assert_eq!(
+                0,
+                std::fs::read_dir(&work_dir).unwrap().count(),
+                "the temporary file must be removed"
+            );
+        }
+
+        #[test]
+        fn nothing_runs_through_sudo_when_the_script_runs_as_root() {
+            let dir = test_dir!();
+            std::fs::write(dir.join("mithril-signer.service"), "[Unit]\n").unwrap();
+
+            let Some(output) = run(
+                &dir,
+                &format!(
+                    "is_root() {{ return 0; }}\n\
+                     SYSTEMD_UNITS_DIR={}\n\
+                     main uninstall",
+                    shell_quote(&dir.display().to_string())
+                ),
+            ) else {
+                return;
+            };
+
+            assert!(output.contains("systemctl stop mithril-signer"), "{output}");
+            assert!(
+                !output.lines().any(|line| line.starts_with("sudo")),
+                "{output}"
+            );
+            assert!(output.ends_with("exit=0\n"), "{output}");
+            assert!(!dir.join("mithril-signer.service").exists());
+        }
+
+        #[test]
+        fn check_privileges_fails_without_sudo() {
+            let Some(output) = run(
+                &test_dir!(),
+                "unset -f sudo\nPATH=/nonexistent\ncheck_privileges",
+            ) else {
+                return;
+            };
+
+            assert_eq!(
+                "[mithril-signer-setup] Error: 'sudo' is required to run the commands that change \
+                 the system, or run this script as root\n\
+                 exit=1\n",
+                output
+            );
+        }
+
+        #[test]
+        fn check_privileges_fails_when_sudo_refuses() {
+            let Some(output) = run(&test_dir!(), "sudo() { return 1; }\ncheck_privileges") else {
+                return;
+            };
+
+            assert_eq!(
+                "[mithril-signer-setup] Some commands change the system: they run as root through sudo\n\
+                 [mithril-signer-setup] Error: sudo refused the commands that change the system\n\
+                 exit=1\n",
+                output
+            );
+        }
+
+        #[test]
+        fn install_checks_the_privileges_before_any_download() {
+            let Some(output) = run(
+                &test_dir!(),
+                // The service user of the test store does not exist on the test host
+                "id() { :; }\n\
+                 uname() { echo x86_64; }\n\
+                 curl() { echo \"curl $*\"; }\n\
+                 sudo() { return 1; }\n\
+                 main install",
+            ) else {
+                return;
+            };
+
+            assert!(
+                output.contains("Error: sudo refused the commands that change the system"),
+                "{output}"
+            );
+            assert!(!output.contains("curl"), "{output}");
             assert!(output.ends_with("exit=1\n"), "{output}");
         }
     }
@@ -1049,7 +1251,7 @@ dmq_write_config"#,
                 let Some(output) = run_with_dmq(
                     &dir,
                     "DMQ_RELAY_PEERS='192.168.1.30:6161,relay2.example.com:6162'\n\
-                     dmq_write_topology\n\
+                     dmq_write_topology >/dev/null\n\
                      jq -c '.localRoots' \"$DMQ_INSTALL_DIR/topology-bp.json\"",
                 ) else {
                     return;
@@ -1057,14 +1259,11 @@ dmq_write_config"#,
 
                 assert_eq!(
                     concat!(
-                        "[mithril-signer-setup] Wrote the topology ",
-                        "{dir}/topology-bp.json\n",
                         r#"[{"accessPoints":[{"address":"192.168.1.30","port":6161,"valency":1},"#,
                         r#"{"address":"relay2.example.com","port":6162,"valency":1}],"#,
                         r#""advertise":false,"trustable":false,"valency":2}]"#,
                         "\nexit=0\n"
-                    )
-                    .replace("{dir}", &dir.display().to_string()),
+                    ),
                     output
                 );
             }
@@ -1374,7 +1573,9 @@ dmq_write_config"#,
                          [mithril-signer-setup] Downloaded dmq-node version: 0.8.0.0\n\
                          systemctl is-active --quiet dmq-bp\n\
                          [mithril-signer-setup] Stopping the service dmq-bp\n\
+                         sudo systemctl stop dmq-bp\n\
                          systemctl stop dmq-bp\n\
+                         sudo install -m 0755 {dir}/work/dmq-node/dmq-node {dir}/dmq-node\n\
                          [mithril-signer-setup] Installed {dir}/dmq-node\n\
                          exit=0\n",
                         dir = dir.display()
