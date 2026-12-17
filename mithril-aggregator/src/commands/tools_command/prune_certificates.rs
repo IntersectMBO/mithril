@@ -6,19 +6,16 @@ use config::{ConfigBuilder, Map, Value, builder::DefaultState};
 use serde::Deserialize;
 use slog::{Logger, debug};
 
-use mithril_common::{
-    StdResult,
-    certificate_chain::CertificateVerifier,
-    entities::{Certificate, Epoch, HexEncodedGenesisVerificationKey},
-};
+use mithril_common::{StdResult, entities::HexEncodedGenesisVerificationKey};
 use mithril_doc::{Documenter, StructDoc};
 use mithril_persistence::sqlite::{
     ConnectionExtensions, SqliteCleaner, SqliteCleaningTask, SqliteConnection,
 };
 
 use crate::{
-    ConfigurationSource, ExecutionEnvironment, database::repository::CertificateRepository,
+    ConfigurationSource, ExecutionEnvironment,
     dependency_injection::DependenciesBuilder,
+    tools::{CertificatePruner, CertificatePruningReport},
 };
 
 #[derive(Debug, Clone, Deserialize, Documenter)]
@@ -109,93 +106,64 @@ impl PruneCertificatesCommand {
             .await
             .with_context(|| "Failed to create the certificate verifier")?;
 
-        let certificate_repository = CertificateRepository::new(connection.clone());
-        let latest_certificate = self.get_latest_certificate_in_db(&certificate_repository).await?;
-        let epoch_threshold = latest_certificate.epoch - self.retention;
-        println!(
-            "Epoch of the latest certificate: {}, retention: {} epochs",
-            latest_certificate.epoch, self.retention
+        let pruner = CertificatePruner::new(
+            dependencies_builder.get_certificate_repository().await?,
+            certificate_verifier,
+            self.retention,
+            root_logger.clone(),
         );
 
         if self.dry_run {
-            let summary = certificate_repository
-                .count_prunable_certificates(epoch_threshold)
-                .await?;
-            println!(
-                "Dry run: {} certificates and {} signed entities would be pruned",
-                summary.certificates, summary.signed_entities
-            );
-
-            Ok(())
+            let report = pruner.count_prunable().await?;
+            self.print_report("Dry run, records that would be pruned", report)
         } else {
-            Self::execute_pruning(
-                root_logger,
-                connection,
-                certificate_verifier,
-                latest_certificate,
-                certificate_repository,
-                epoch_threshold,
-            )
-            .await?;
-
-            Ok(())
+            self.execute_pruning(root_logger, &connection, pruner).await
         }
     }
 
     async fn execute_pruning(
+        &self,
         root_logger: Logger,
-        connection: Arc<SqliteConnection>,
-        certificate_verifier: Arc<dyn CertificateVerifier>,
-        latest_certificate: Certificate,
-        certificate_repository: CertificateRepository,
-        epoch_threshold: Epoch,
+        connection: &SqliteConnection,
+        pruner: CertificatePruner,
     ) -> StdResult<()> {
-        let size_before = Self::database_size_in_mib(&connection)?;
-        let summary = certificate_repository
-            .prune_certificates(epoch_threshold)
-            .await
-            .with_context(|| "prune-certificates: pruning error")?;
-        println!(
-            "Pruned {} certificates and {} signed entities",
-            summary.certificates, summary.signed_entities
-        );
+        let size_before = Self::database_size_in_mib(connection)?;
 
-        println!("Verifying the certificate chain");
-        certificate_verifier
-            .verify_certificate_chain(latest_certificate)
-            .await
-            .with_context(|| {
-                "The certificate chain is invalid after pruning, restore the database from its backup"
-            })?;
+        println!("Pruning the certificates, then verifying the certificate chain");
+        let report = pruner.prune().await?;
+        self.print_report("Pruned records", report)?;
 
         println!("Vacuuming the database, this can take a while");
-        SqliteCleaner::new(&connection)
+        SqliteCleaner::new(connection)
             .with_logger(root_logger)
             .with_tasks(&[SqliteCleaningTask::Vacuum, SqliteCleaningTask::WalCheckpointTruncate])
             .run()
             .with_context(|| "prune-certificates: database vacuum error")?;
         println!(
             "Database size: {size_before} MiB before, {} MiB after",
-            Self::database_size_in_mib(&connection)?
+            Self::database_size_in_mib(connection)?
         );
 
         Ok(())
     }
 
-    async fn get_latest_certificate_in_db(
-        &self,
-        certificate_repository: &CertificateRepository,
-    ) -> StdResult<Certificate> {
-        certificate_repository
-            .get_latest_certificates::<Certificate>(1)
-            .await?
-            .pop()
-            .ok_or_else(|| {
-                anyhow!(
-                    "No certificate found in the database of the stores directory: {}",
-                    self.stores_directory.display()
-                )
-            })
+    fn print_report(&self, title: &str, report: Option<CertificatePruningReport>) -> StdResult<()> {
+        let report = report.ok_or_else(|| {
+            anyhow!(
+                "No certificate found in the database of the stores directory: {}",
+                self.stores_directory.display()
+            )
+        })?;
+        println!(
+            "Epoch of the latest certificate: {}, retention: {} epochs",
+            report.reference_epoch, self.retention
+        );
+        println!(
+            "{title}: {} certificates and {} signed entities",
+            report.pruned.certificates, report.pruned.signed_entities
+        );
+
+        Ok(())
     }
 
     fn database_size_in_mib(connection: &SqliteConnection) -> StdResult<i64> {
