@@ -10,19 +10,9 @@ use mithril_common::logging::LoggerExtensions;
 
 use crate::database::repository::{CertificateRepository, PrunedCertificatesSummary};
 
-/// Report of the certificates pruned, or that would be pruned, by the [CertificatePruner]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CertificatePruningReport {
-    /// Epoch of the latest certificate, from which the retention is computed
-    pub reference_epoch: Epoch,
-    /// Number of records pruned
-    pub pruned: PrunedCertificatesSummary,
-}
-
 /// Tool to prune the old certificates, and their signed entities, of an aggregator database.
 ///
-/// All the certificates of the epoch of the latest certificate, and of the `retention` previous
-/// epochs, are kept.
+/// All the certificates of the reference epoch, and of the `retention` previous epochs, are kept.
 ///
 /// It does not free the disk space: the database must be vacuumed afterward.
 pub struct CertificatePruner {
@@ -48,34 +38,26 @@ impl CertificatePruner {
         }
     }
 
-    /// Count the records that [prune][Self::prune] would remove, without removing them.
-    ///
-    /// Return `None` if there is no certificate in the database.
-    pub async fn count_prunable(&self) -> StdResult<Option<CertificatePruningReport>> {
-        let Some(latest_certificate) = self.get_latest_certificate().await? else {
-            return Ok(None);
-        };
-        let reference_epoch = latest_certificate.epoch;
-        let pruned = self
-            .certificate_repository
-            .count_prunable_certificates(reference_epoch - self.retention)
-            .await?;
+    /// Epoch of the latest certificate in the database, if any.
+    pub async fn latest_certificate_epoch(&self) -> StdResult<Option<Epoch>> {
+        Ok(self
+            .get_latest_certificate()
+            .await?
+            .map(|certificate| certificate.epoch))
+    }
 
-        Ok(Some(CertificatePruningReport {
-            reference_epoch,
-            pruned,
-        }))
+    /// Count the records that [prune][Self::prune] would remove, without removing them.
+    pub async fn count_prunable(
+        &self,
+        reference_epoch: Epoch,
+    ) -> StdResult<PrunedCertificatesSummary> {
+        self.certificate_repository
+            .count_prunable_certificates(reference_epoch - self.retention)
+            .await
     }
 
     /// Prune the certificates, then verify the certificate chain from the latest certificate.
-    ///
-    /// Return `None` if there is no certificate in the database.
-    pub async fn prune(&self) -> StdResult<Option<CertificatePruningReport>> {
-        let Some(latest_certificate) = self.get_latest_certificate().await? else {
-            return Ok(None);
-        };
-        let reference_epoch = latest_certificate.epoch;
-
+    pub async fn prune(&self, reference_epoch: Epoch) -> StdResult<PrunedCertificatesSummary> {
         info!(
             self.logger, "Pruning certificates";
             "reference_epoch" => ?reference_epoch, "retention" => self.retention
@@ -87,17 +69,16 @@ impl CertificatePruner {
             .with_context(|| "Failed to prune the certificates")?;
 
         info!(self.logger, "Certificates pruned, verifying the certificate chain"; "pruned" => ?pruned);
-        self.certificate_verifier
-            .verify_certificate_chain(latest_certificate)
-            .await
-            .with_context(|| {
-                "The certificate chain is invalid after pruning, restore the database from its backup"
-            })?;
+        if let Some(latest_certificate) = self.get_latest_certificate().await? {
+            self.certificate_verifier
+                .verify_certificate_chain(latest_certificate)
+                .await
+                .with_context(|| {
+                    "The certificate chain is invalid after pruning, restore the database from its backup"
+                })?;
+        }
 
-        Ok(Some(CertificatePruningReport {
-            reference_epoch,
-            pruned,
-        }))
+        Ok(pruned)
     }
 
     async fn get_latest_certificate(&self) -> StdResult<Option<Certificate>> {
@@ -156,14 +137,22 @@ mod tests {
         )
     }
 
-    fn report(reference_epoch: u64, certificates: u64) -> Option<CertificatePruningReport> {
-        Some(CertificatePruningReport {
-            reference_epoch: Epoch(reference_epoch),
-            pruned: PrunedCertificatesSummary {
-                certificates,
-                signed_entities: 0,
-            },
-        })
+    fn pruned(certificates: u64) -> PrunedCertificatesSummary {
+        PrunedCertificatesSummary {
+            certificates,
+            signed_entities: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn get_the_epoch_of_the_latest_certificate() {
+        let repository = repository_with_one_prunable_certificate_per_epoch(&[1, 2, 3]);
+        let pruner = pruner(repository, 3, |_| {});
+
+        assert_eq!(
+            Some(Epoch(3)),
+            pruner.latest_certificate_epoch().await.unwrap()
+        );
     }
 
     #[tokio::test]
@@ -177,9 +166,9 @@ mod tests {
                 .returning(|_| Ok(()));
         });
 
-        // Epochs 3 to 6 are kept
-        assert_eq!(report(6, 2), pruner.prune().await.unwrap());
-        assert_eq!(report(6, 0), pruner.count_prunable().await.unwrap());
+        // Epochs 4 to 7 are kept, even if there is no certificate for the epoch 7 yet
+        assert_eq!(pruned(3), pruner.prune(Epoch(7)).await.unwrap());
+        assert_eq!(pruned(0), pruner.count_prunable(Epoch(7)).await.unwrap());
     }
 
     #[tokio::test]
@@ -189,8 +178,8 @@ mod tests {
             verifier.expect_verify_certificate_chain().never();
         });
 
-        assert_eq!(report(6, 2), pruner.count_prunable().await.unwrap());
-        assert_eq!(report(6, 2), pruner.count_prunable().await.unwrap());
+        assert_eq!(pruned(2), pruner.count_prunable(Epoch(6)).await.unwrap());
+        assert_eq!(pruned(2), pruner.count_prunable(Epoch(6)).await.unwrap());
     }
 
     #[tokio::test]
@@ -202,7 +191,7 @@ mod tests {
                 .returning(|_| Err(anyhow!("invalid chain")));
         });
 
-        let error = pruner.prune().await.unwrap_err();
+        let error = pruner.prune(Epoch(1)).await.unwrap_err();
 
         assert!(
             error.to_string().contains("restore the database from its backup"),
@@ -211,13 +200,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_certificate_there_is_no_report() {
+    async fn without_certificate_nothing_is_pruned_nor_verified() {
         let repository = repository_with_one_prunable_certificate_per_epoch(&[]);
         let pruner = pruner(repository, 3, |verifier| {
             verifier.expect_verify_certificate_chain().never();
         });
 
-        assert_eq!(None, pruner.count_prunable().await.unwrap());
-        assert_eq!(None, pruner.prune().await.unwrap());
+        assert_eq!(None, pruner.latest_certificate_epoch().await.unwrap());
+        assert_eq!(pruned(0), pruner.prune(Epoch(10)).await.unwrap());
     }
 }

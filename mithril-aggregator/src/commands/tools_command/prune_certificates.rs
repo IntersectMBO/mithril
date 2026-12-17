@@ -6,16 +6,18 @@ use config::{ConfigBuilder, Map, Value, builder::DefaultState};
 use serde::Deserialize;
 use slog::{Logger, debug};
 
-use mithril_common::{StdResult, entities::HexEncodedGenesisVerificationKey};
+use mithril_common::{
+    StdResult,
+    entities::{Epoch, HexEncodedGenesisVerificationKey},
+};
 use mithril_doc::{Documenter, StructDoc};
 use mithril_persistence::sqlite::{
     ConnectionExtensions, SqliteCleaner, SqliteCleaningTask, SqliteConnection,
 };
 
 use crate::{
-    ConfigurationSource, ExecutionEnvironment,
-    dependency_injection::DependenciesBuilder,
-    tools::{CertificatePruner, CertificatePruningReport},
+    ConfigurationSource, ExecutionEnvironment, dependency_injection::DependenciesBuilder,
+    tools::CertificatePruner,
 };
 
 #[derive(Debug, Clone, Deserialize, Documenter)]
@@ -113,30 +115,45 @@ impl PruneCertificatesCommand {
             root_logger.clone(),
         );
 
+        let Some(reference_epoch) = pruner.latest_certificate_epoch().await? else {
+            println!(
+                "Nothing to prune: no certificate in the database of the stores directory: {}",
+                self.stores_directory.display()
+            );
+            return Ok(());
+        };
+        println!(
+            "Epoch of the latest certificate: {reference_epoch}, retention: {} epochs",
+            self.retention
+        );
+
         if self.dry_run {
-            let report = pruner.count_prunable().await?;
-            self.print_report("Dry run, records that would be pruned", report);
+            let summary = pruner.count_prunable(reference_epoch).await?;
+            println!(
+                "Dry run: {} certificates and {} signed entities would be pruned",
+                summary.certificates, summary.signed_entities
+            );
 
             Ok(())
         } else {
-            self.execute_pruning(root_logger, &connection, pruner).await
+            Self::execute_pruning(root_logger, &connection, pruner, reference_epoch).await
         }
     }
 
     async fn execute_pruning(
-        &self,
         root_logger: Logger,
         connection: &SqliteConnection,
         pruner: CertificatePruner,
+        reference_epoch: Epoch,
     ) -> StdResult<()> {
         let size_before = Self::database_size_in_mib(connection)?;
 
         println!("Pruning the certificates, then verifying the certificate chain");
-        let report = pruner.prune().await?;
-        self.print_report("Pruned records", report);
-        if report.is_none() {
-            return Ok(());
-        }
+        let summary = pruner.prune(reference_epoch).await?;
+        println!(
+            "Pruned {} certificates and {} signed entities",
+            summary.certificates, summary.signed_entities
+        );
 
         println!("Vacuuming the database, this can take a while");
         SqliteCleaner::new(connection)
@@ -150,25 +167,6 @@ impl PruneCertificatesCommand {
         );
 
         Ok(())
-    }
-
-    fn print_report(&self, title: &str, report: Option<CertificatePruningReport>) {
-        match report {
-            None => println!(
-                "Nothing to prune: no certificate in the database of the stores directory: {}",
-                self.stores_directory.display()
-            ),
-            Some(report) => {
-                println!(
-                    "Epoch of the latest certificate: {}, retention: {} epochs",
-                    report.reference_epoch, self.retention
-                );
-                println!(
-                    "{title}: {} certificates and {} signed entities",
-                    report.pruned.certificates, report.pruned.signed_entities
-                );
-            }
-        }
     }
 
     fn database_size_in_mib(connection: &SqliteConnection) -> StdResult<i64> {
