@@ -177,7 +177,7 @@ locals {
 variable "cardano_image_id" {
   type        = string
   description = "The Cardano image tag of service to deploy"
-  default     = "11.1.3"
+  default     = "11.2.4"
 }
 
 variable "cardano_image_registry" {
