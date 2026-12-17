@@ -21,6 +21,7 @@ As a minor extension, we have adopted a slightly different versioning convention
 
 - Support for `Cardano node` `11.2.4` in the signer, aggregator and client.
 
+- New `tools prune-certificates` command in the Mithril aggregator to prune the old certificates, and their signed entities, from its database, and reduce its size.
 - Fix the `docker run` command printed by the `tools utxo-hd snapshot-converter` command of the Mithril client CLI, which started the Cardano node `11.2` and later with the in-memory backend instead of the converted `LSM` ledger state.
 
 ## Mithril Distribution [2650.0] - 2026-12-14
