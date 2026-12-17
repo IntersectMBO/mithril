@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use anyhow::{Context, anyhow};
+use anyhow::Context;
 use clap::Parser;
 use config::{ConfigBuilder, Map, Value, builder::DefaultState};
 use serde::Deserialize;
@@ -115,7 +115,9 @@ impl PruneCertificatesCommand {
 
         if self.dry_run {
             let report = pruner.count_prunable().await?;
-            self.print_report("Dry run, records that would be pruned", report)
+            self.print_report("Dry run, records that would be pruned", report);
+
+            Ok(())
         } else {
             self.execute_pruning(root_logger, &connection, pruner).await
         }
@@ -131,7 +133,10 @@ impl PruneCertificatesCommand {
 
         println!("Pruning the certificates, then verifying the certificate chain");
         let report = pruner.prune().await?;
-        self.print_report("Pruned records", report)?;
+        self.print_report("Pruned records", report);
+        if report.is_none() {
+            return Ok(());
+        }
 
         println!("Vacuuming the database, this can take a while");
         SqliteCleaner::new(connection)
@@ -147,23 +152,23 @@ impl PruneCertificatesCommand {
         Ok(())
     }
 
-    fn print_report(&self, title: &str, report: Option<CertificatePruningReport>) -> StdResult<()> {
-        let report = report.ok_or_else(|| {
-            anyhow!(
-                "No certificate found in the database of the stores directory: {}",
+    fn print_report(&self, title: &str, report: Option<CertificatePruningReport>) {
+        match report {
+            None => println!(
+                "Nothing to prune: no certificate in the database of the stores directory: {}",
                 self.stores_directory.display()
-            )
-        })?;
-        println!(
-            "Epoch of the latest certificate: {}, retention: {} epochs",
-            report.reference_epoch, self.retention
-        );
-        println!(
-            "{title}: {} certificates and {} signed entities",
-            report.pruned.certificates, report.pruned.signed_entities
-        );
-
-        Ok(())
+            ),
+            Some(report) => {
+                println!(
+                    "Epoch of the latest certificate: {}, retention: {} epochs",
+                    report.reference_epoch, self.retention
+                );
+                println!(
+                    "{title}: {} certificates and {} signed entities",
+                    report.pruned.certificates, report.pruned.signed_entities
+                );
+            }
+        }
     }
 
     fn database_size_in_mib(connection: &SqliteConnection) -> StdResult<i64> {
@@ -329,15 +334,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fail_if_the_database_has_no_certificate() {
+    async fn do_nothing_if_the_database_has_no_certificate() {
         let stores_directory = temp_dir_create!();
 
-        let error = execute(&stores_directory, false).await.unwrap_err();
-
-        assert!(
-            error.to_string().contains("No certificate found"),
-            "unexpected error: {error:?}"
-        );
+        execute(&stores_directory, true).await.unwrap();
+        execute(&stores_directory, false).await.unwrap();
     }
 
     #[tokio::test]
