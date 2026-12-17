@@ -185,8 +185,7 @@ impl CertificateRepository {
         })
     }
 
-    /// Prune the certificates below the given epoch, and their signed entities, in a single
-    /// transaction.
+    /// Prune the certificates below the given epoch, and their signed entities.
     ///
     /// See `PruneCertificatesQuery` for the certificates that are always kept.
     pub async fn prune_certificates(
@@ -195,7 +194,11 @@ impl CertificateRepository {
     ) -> StdResult<PrunedCertificatesSummary> {
         let summary = self.count_prunable_certificates(epoch_threshold).await?;
 
-        let transaction = self.connection.begin_transaction()?;
+        // No transaction: the connection is shared, so the writes made by other tasks in the meantime
+        // (e.g. signer or signature registrations) would join it, and be lost if it is rolled back.
+        //
+        // The impact is low since each query is atomic: if the second one fails, the remaining
+        // certificates only miss their signed entities, and are selected again by the next pruning.
         self.connection.apply(
             PruneCertificatesQuery::signed_entities_below_epoch_threshold(epoch_threshold)?,
         )?;
@@ -203,7 +206,6 @@ impl CertificateRepository {
             .apply(PruneCertificatesQuery::certificates_below_epoch_threshold(
                 epoch_threshold,
             )?)?;
-        transaction.commit()?;
 
         Ok(summary)
     }
