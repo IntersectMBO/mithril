@@ -7,6 +7,7 @@
 # run again: it upgrades the binaries, rewrites the services from the values below and restarts
 # them. The values are passed to the signer by its service, see: systemctl cat mithril-signer
 # To stop and remove the services: ./mithril-signer-setup.sh uninstall
+# To install binaries you provide instead of downloading them: ./mithril-signer-setup.sh --help
 #
 # Only the commands that change the system run as root, through sudo: the downloads and their
 # checks run as the user running the script. The script can also be run as root.
@@ -39,6 +40,11 @@ readonly DMQ_REQUIRED_VARS=(
 
 # Temporary directory of the downloads, removed on exit
 WORK_DIR=''
+
+# Command of the run, and the binaries provided with its options, downloaded when empty
+COMMAND=''
+SIGNER_BINARY_LOCATION=''
+DMQ_BINARY_LOCATION=''
 
 # ---- Common helpers ----
 
@@ -88,9 +94,22 @@ check_privileges() {
   fi
 }
 
+# Whether the Mithril signer is installed from a download, not from a provided binary
+signer_is_downloaded() {
+  is_enabled "$INSTALL_SIGNER" && [[ -z "$SIGNER_BINARY_LOCATION" ]]
+}
+
+# Whether the DMQ node is installed from a download, not from a provided binary
+dmq_is_downloaded() {
+  is_enabled "$INSTALL_DMQ" && [[ -z "$DMQ_BINARY_LOCATION" ]]
+}
+
+# Commands of this run: the download tools only when something is downloaded
 check_requirements() {
-  local command
-  for command in curl tar jq sh install systemctl; do
+  local command commands=(jq install systemctl)
+  if signer_is_downloaded; then commands+=(curl sh); fi
+  if dmq_is_downloaded; then commands+=(curl tar); fi
+  for command in "${commands[@]}"; do
     if ! command -v "$command" >/dev/null 2>&1; then
       fail "'$command' is required, but it is not found in the PATH"
     fi
@@ -127,6 +146,39 @@ check_variables() {
   if is_enabled "$INSTALL_DMQ"; then
     dmq_check_variables
   fi
+}
+
+# Check the binary provided with the given option, if any, for the component installed when the
+# given variable is true
+check_binary_location() {
+  local option="$1" path="$2" switch="$3" component="$4"
+  if [[ -z "$path" ]]; then
+    return
+  fi
+  if ! is_enabled "${!switch}"; then
+    fail "$component is not installed: remove $option or set $switch to true"
+  fi
+  if [[ ! -f "$path" ]]; then
+    fail "$option: '$path' is not a file"
+  fi
+  if [[ ! -r "$path" ]]; then
+    fail "$option: '$path' is not readable"
+  fi
+}
+
+check_binary_locations() {
+  check_binary_location --mithril-signer-binary-location "$SIGNER_BINARY_LOCATION" \
+    INSTALL_SIGNER 'The Mithril signer'
+  check_binary_location --dmq-binary-location "$DMQ_BINARY_LOCATION" INSTALL_DMQ 'The DMQ node'
+}
+
+# Copy the provided binary to the given path of the work directory, executable, so that the
+# file checked then installed is this copy, whatever happens to the provided one
+copy_provided_binary() {
+  local source="$1" target="$2"
+  mkdir -p "$(dirname "$target")"
+  cp "$source" "$target"
+  chmod 0755 "$target"
 }
 
 # Print an 'Environment="NAME=value"' line of a systemd unit for each given variable that is
@@ -196,25 +248,38 @@ signer_prepare_directories() {
   as_root chown "$SERVICE_USER": "$DATA_STORES_DIRECTORY"
 }
 
-# A2: check that the given binary runs on this host
+# A2: check that the given binary, 'downloaded' or 'provided', runs on this host
 signer_verify_binary() {
-  local binary="$1" version
+  local binary="$1" origin="$2" version
   if ! version="$("$binary" -V)"; then
-    fail "The downloaded Mithril signer does not run on this host"
+    fail "The $origin Mithril signer does not run on this host"
   fi
-  log "Downloaded $version"
+  log "Version of the $origin binary: $version"
   if ! "$binary" -h >/dev/null; then
-    fail "The help of the downloaded Mithril signer failed"
+    fail "The help of the $origin Mithril signer failed"
   fi
 }
 
-# A1: download the binary with the Mithril installer, verify it, then replace the installed one
+# A1: download the binary with the Mithril installer, or copy the provided one, verify it, then
+# replace the installed one
 signer_install_binary() {
-  local download_dir="$WORK_DIR/mithril-signer"
-  log "Downloading the Mithril signer of the '$MITHRIL_DISTRIBUTION' distribution"
-  curl --proto '=https' --tlsv1.2 -sSfL "$MITHRIL_INSTALLER_URL" -o "$WORK_DIR/mithril-install.sh"
-  sh "$WORK_DIR/mithril-install.sh" -c mithril-signer -d "$MITHRIL_DISTRIBUTION" -p "$download_dir"
-  signer_verify_binary "$download_dir/mithril-signer"
+  local download_dir="$WORK_DIR/mithril-signer" origin
+  if [[ -n "$SIGNER_BINARY_LOCATION" ]]; then
+    origin='provided'
+    log "Using the Mithril signer provided at $SIGNER_BINARY_LOCATION"
+    copy_provided_binary "$SIGNER_BINARY_LOCATION" "$download_dir/mithril-signer"
+  else
+    origin='downloaded'
+    log "Downloading the Mithril signer of the '$MITHRIL_DISTRIBUTION' distribution"
+    # `set -e` does not apply to the commands of an `if` condition: they are chained with `&&`
+    if ! {
+      curl --proto '=https' --tlsv1.2 -sSfL "$MITHRIL_INSTALLER_URL" -o "$WORK_DIR/mithril-install.sh" &&
+        sh "$WORK_DIR/mithril-install.sh" -c mithril-signer -d "$MITHRIL_DISTRIBUTION" -p "$download_dir"
+    }; then
+      fail "Could not download the Mithril signer: you can download or build it yourself, then provide it with --mithril-signer-binary-location <path>"
+    fi
+  fi
+  signer_verify_binary "$download_dir/mithril-signer" "$origin"
 
   if systemctl is-active --quiet "$SIGNER_SERVICE"; then
     log "Stopping the service $SIGNER_SERVICE"
@@ -306,8 +371,9 @@ dmq_check_variables() {
   if [[ ! "$DMQ_RELAY_PEERS" =~ ^$peer(,$peer)*$ ]]; then
     fail "DMQ_RELAY_PEERS must be a comma-separated list of host:port, such as '192.168.1.30:6161', not '$DMQ_RELAY_PEERS'"
   fi
-  if [[ "$(uname -m)" != 'x86_64' ]]; then
-    fail "The DMQ node is released for x86_64 only, not for $(uname -m): set INSTALL_DMQ to false"
+  # A provided binary is checked by running it on this host
+  if [[ -z "$DMQ_BINARY_LOCATION" && "$(uname -m)" != 'x86_64' ]]; then
+    fail "The DMQ node is released for x86_64 only, not for $(uname -m): provide its binary with --dmq-binary-location, or set INSTALL_DMQ to false"
   fi
 }
 
@@ -320,24 +386,37 @@ dmq_prepare_directories() {
   as_root chown "$SERVICE_USER": "$socket_dir"
 }
 
-# T2: check that the given binary runs on this host
+# T2: check that the given binary, 'downloaded' or 'provided', runs on this host
 dmq_verify_binary() {
-  local binary="$1" version
+  local binary="$1" origin="$2" version
   if ! version="$("$binary" --version)"; then
-    fail "The downloaded DMQ node does not run on this host"
+    fail "The $origin DMQ node does not run on this host"
   fi
-  log "Downloaded $version"
+  log "Version of the $origin binary: $version"
 }
 
-# T2: download the release of the DMQ node, verify it, then replace the installed one
+# T2: download the release of the DMQ node, or copy the provided binary, verify it, then replace
+# the installed one
 dmq_install_binary() {
-  local download_dir="$WORK_DIR/dmq-node"
+  local download_dir="$WORK_DIR/dmq-node" origin
   local url="$DMQ_RELEASES_URL/$DMQ_VERSION/dmq-node-linux.tar.gz"
-  log "Downloading the DMQ node $DMQ_VERSION"
-  mkdir -p "$download_dir"
-  curl --proto '=https' --tlsv1.2 --fail -sSL "$url" -o "$download_dir/dmq-node.tar.gz"
-  tar -xzf "$download_dir/dmq-node.tar.gz" -C "$download_dir" --strip-components=2 result/bin
-  dmq_verify_binary "$download_dir/dmq-node"
+  if [[ -n "$DMQ_BINARY_LOCATION" ]]; then
+    origin='provided'
+    log "Using the DMQ node provided at $DMQ_BINARY_LOCATION"
+    copy_provided_binary "$DMQ_BINARY_LOCATION" "$download_dir/dmq-node"
+  else
+    origin='downloaded'
+    log "Downloading the DMQ node $DMQ_VERSION"
+    mkdir -p "$download_dir"
+    # `set -e` does not apply to the commands of an `if` condition: they are chained with `&&`
+    if ! {
+      curl --proto '=https' --tlsv1.2 --fail -sSL "$url" -o "$download_dir/dmq-node.tar.gz" &&
+        tar -xzf "$download_dir/dmq-node.tar.gz" -C "$download_dir" --strip-components=2 result/bin
+    }; then
+      fail "Could not download the DMQ node $DMQ_VERSION: you can download or build it yourself, then provide it with --dmq-binary-location <path>"
+    fi
+  fi
+  dmq_verify_binary "$download_dir/dmq-node" "$origin"
 
   if systemctl is-active --quiet "$DMQ_SERVICE"; then
     log "Stopping the service $DMQ_SERVICE"
@@ -452,7 +531,7 @@ dmq_uninstall() {
 
 usage() {
   cat <<EOF
-Usage: $0 [install | uninstall]
+Usage: $0 [install | uninstall] [options]
 
   install    Install or upgrade the components, write their services from the values at the
              top of the script and (re)start them (default)
@@ -460,13 +539,85 @@ Usage: $0 [install | uninstall]
              The binaries and files in $MITHRIL_INSTALL_DIR and $DMQ_INSTALL_DIR, and the
              signer stores in $DATA_STORES_DIRECTORY are kept
 
+Options of install, to install a binary you provide instead of downloading it:
+  --mithril-signer-binary-location <path>
+             Copy the Mithril signer binary at <path> to $MITHRIL_INSTALL_DIR
+  --dmq-binary-location <path>
+             Copy the DMQ node binary at <path> to $DMQ_INSTALL_DIR
+
 The commands that change the system run as root through sudo, or the script is run as root.
 EOF
+}
+
+# Fail with the usage
+fail_with_usage() {
+  usage >&2
+  fail "$@"
+}
+
+# Set the variable of the given binary location option to the given path, made absolute
+set_binary_location() {
+  local option="$1" path="$2" name
+  case "$option" in
+    --mithril-signer-binary-location) name=SIGNER_BINARY_LOCATION ;;
+    --dmq-binary-location) name=DMQ_BINARY_LOCATION ;;
+  esac
+  if [[ -z "$path" ]]; then
+    fail_with_usage "$option expects the path of a binary"
+  fi
+  if [[ -n "${!name}" ]]; then
+    fail_with_usage "$option is given more than once"
+  fi
+  if [[ "$path" != /* ]]; then
+    path="$PWD/$path"
+  fi
+  printf -v "$name" '%s' "$path"
+}
+
+# Set COMMAND, 'install' by default, and the binary locations from the given arguments
+parse_arguments() {
+  COMMAND=''
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --mithril-signer-binary-location | --dmq-binary-location)
+        if [[ $# -lt 2 || "$2" == -* ]]; then
+          fail_with_usage "$1 expects the path of a binary"
+        fi
+        set_binary_location "$1" "$2"
+        shift 2
+        ;;
+      --mithril-signer-binary-location=* | --dmq-binary-location=*)
+        set_binary_location "${1%%=*}" "${1#*=}"
+        shift
+        ;;
+      -h | --help | help | install | uninstall)
+        if [[ -n "$COMMAND" ]]; then
+          fail_with_usage "Expected at most one command, got: $COMMAND $1"
+        fi
+        COMMAND="$1"
+        shift
+        ;;
+      -*)
+        fail_with_usage "Unknown option: '$1'"
+        ;;
+      *)
+        if [[ -n "$COMMAND" ]]; then
+          fail_with_usage "Expected at most one command, got: $COMMAND $1"
+        fi
+        fail_with_usage "Unknown command: '$1'"
+        ;;
+    esac
+  done
+  COMMAND="${COMMAND:-install}"
+  if [[ "$COMMAND" != 'install' && -n "$SIGNER_BINARY_LOCATION$DMQ_BINARY_LOCATION" ]]; then
+    fail_with_usage "The binary locations are options of install only, not of '$COMMAND'"
+  fi
 }
 
 install_components() {
   check_requirements
   check_variables
+  check_binary_locations
   check_privileges
 
   WORK_DIR="$(mktemp -d)"
@@ -495,23 +646,16 @@ uninstall_components() {
 }
 
 main() {
-  if [[ $# -gt 1 ]]; then
-    usage >&2
-    fail "Expected at most one command, got: $*"
-  fi
-  case "${1:-install}" in
+  parse_arguments "$@"
+  case "$COMMAND" in
     install)
       install_components
       ;;
     uninstall)
       uninstall_components
       ;;
-    -h | --help | help)
-      usage
-      ;;
     *)
-      usage >&2
-      fail "Unknown command: '$1'"
+      usage
       ;;
   esac
 }
