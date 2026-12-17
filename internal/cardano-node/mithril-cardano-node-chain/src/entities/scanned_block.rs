@@ -15,7 +15,8 @@ pub struct ScannedBlock {
     pub block_number: BlockNumber,
     /// Slot number of the block
     pub slot_number: SlotNumber,
-    /// Hashes of the transactions in the block, each Dijkstra sub-transaction listed after its parent transaction
+    /// Hashes of the transactions in the block, each Dijkstra sub-transaction listed after its
+    /// parent transaction when that parent is valid
     pub transactions_hashes: Vec<TransactionHash>,
 }
 
@@ -39,8 +40,10 @@ impl ScannedBlock {
         let mut transactions = Vec::new();
         for tx in &multi_era_block.txs() {
             transactions.push(tx.hash().to_string());
-            for sub_transaction in &tx.sub_transactions() {
-                transactions.push(sub_transaction.hash().to_string());
+            if tx.is_valid() {
+                for sub_transaction in &tx.sub_transactions() {
+                    transactions.push(sub_transaction.hash().to_string());
+                }
             }
         }
 
@@ -118,6 +121,16 @@ impl From<ScannedBlock> for CardanoBlockWithTransactions {
 mod tests {
     use super::*;
 
+    /// CBOR encoding of the boolean `true`
+    const CBOR_TRUE: u8 = 0xf5;
+
+    /// CBOR encoding of the boolean `false`
+    const CBOR_FALSE: u8 = 0xf4;
+
+    /// Offset from the end of the `dijkstra1.block` fixture of the validity flag of its only
+    /// top-level transaction
+    const VALIDITY_FLAG_OFFSET_FROM_END: usize = 3;
+
     fn scanned_block_from_hex_fixture(fixture: &str) -> ScannedBlock {
         let raw_block = hex::decode(fixture).unwrap();
         let multi_era_block = MultiEraBlock::decode(&raw_block).unwrap();
@@ -153,6 +166,23 @@ mod tests {
                 "1d4171587d79fd813d23ff861af35944a9234ecd5817044322f4e7761fe163b6".to_string(),
                 "e94cd3ff567e0f16c5b7a3ad53a6ccb9bb436316f2025c747b4727bc34f2402a".to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn convert_skips_the_sub_transactions_of_an_invalid_dijkstra_transaction() {
+        let mut raw_block =
+            hex::decode(include_str!("../../tests/assets/dijkstra1.block")).unwrap();
+        let validity_flag_offset = raw_block.len() - VALIDITY_FLAG_OFFSET_FROM_END;
+        assert_eq!(raw_block[validity_flag_offset], CBOR_TRUE);
+        raw_block[validity_flag_offset] = CBOR_FALSE;
+        let multi_era_block = MultiEraBlock::decode(&raw_block).unwrap();
+
+        let block = ScannedBlock::convert(multi_era_block);
+
+        assert_eq!(
+            block.transactions_hashes,
+            vec!["1d4171587d79fd813d23ff861af35944a9234ecd5817044322f4e7761fe163b6".to_string()]
         );
     }
 
