@@ -22,6 +22,9 @@ use crate::store::Store;
 pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
     message: "The setup script of the Mithril signer is generated",
     command: "./mithril-signer-setup.sh install",
+    additional_info: Some(
+        "See more about the DMQ node and its firewall configuration in the output generated setup script",
+    ),
 };
 
 /// Permissions of the generated setup script: executable by everyone, writable by its owner

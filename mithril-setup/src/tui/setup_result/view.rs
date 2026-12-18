@@ -50,6 +50,8 @@ pub fn render(setup_result: &SetupResult, frame: &mut Frame) {
         .chain([Line::default()])
         .chain(wrapped(COMMAND_INTRO))
         .chain(wrapped(setup_result.command).map(|line| line.bold()))
+        .chain([Line::default()])
+        .chain(setup_result.additional_info.into_iter().flat_map(wrapped))
         .collect();
 
     // The text is centered in the box, each line horizontally and all the lines vertically
@@ -91,6 +93,7 @@ mod tests {
         SetupResult {
             message: "The setup script is generated",
             command: COMMAND,
+            additional_info: Some("Additional information"),
         }
     }
 

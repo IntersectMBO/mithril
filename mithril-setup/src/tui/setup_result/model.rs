@@ -11,8 +11,12 @@ pub const COMMAND_INDENT: &str = "  ";
 impl SetupResult {
     /// Text printed in the terminal once the screen is exited, the screen being cleared
     pub fn text_printed_on_exit(&self) -> String {
+        let additional_info = self
+            .additional_info
+            .map_or_else(String::new, |info| format!("\n{info}"));
+
         format!(
-            "{}\n{COMMAND_INTRO}\n{COMMAND_INDENT}{}",
+            "{}\n{COMMAND_INTRO}\n{COMMAND_INDENT}{}{additional_info}",
             self.message, self.command
         )
     }
@@ -34,6 +38,7 @@ mod tests {
         let setup_result = SetupResult {
             message: "Script generated",
             command: "./setup.sh",
+            additional_info: None,
         };
 
         assert_eq!(

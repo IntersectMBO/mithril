@@ -520,6 +520,8 @@ dmq_summary() {
   log "- set up the DMQ node of each of your relays ($DMQ_RELAY_PEERS)"
   log "- allow the incoming traffic on port $DMQ_PORT of this machine from your relays only"
   log "- declare the DMQ node of your relays as a ledger peer (CIP-155)"
+  log "- see more about the DMQ node and its firewall configuration in the Mithril documentation:"
+  log "https://mithril.network/doc/manual/operate/run-signer-node/#firewall-configuration-1"
 }
 
 # T8: the DMQ node is removed after the signer, which uses it
