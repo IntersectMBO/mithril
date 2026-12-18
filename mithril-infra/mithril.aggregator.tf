@@ -33,6 +33,7 @@ resource "null_resource" "mithril_aggregator" {
     mithril_aggregator_cardano_blocks_transactions_database_connection_pool_size = var.mithril_aggregator_cardano_blocks_transactions_database_connection_pool_size,
     mithril_aggregator_cardano_transactions_prover_cache_pool_size               = var.mithril_aggregator_cardano_transactions_prover_cache_pool_size,
     mithril_aggregator_cardano_transactions_database_connection_pool_size        = var.mithril_aggregator_cardano_transactions_database_connection_pool_size,
+    mithril_aggregator_minimum_signing_window_ms                                 = var.mithril_aggregator_minimum_signing_window_ms,
     mithril_aggregator_blockfrost_parameters                                     = sha256(var.mithril_aggregator_blockfrost_parameters),
     mithril_p2p_dmq_dense_topology                                               = var.mithril_p2p_dmq_dense_topology,
     mithril_ipfs_enabled                                                         = var.mithril_ipfs_enabled,
@@ -231,6 +232,7 @@ EOT
       "export CARDANO_BLOCKS_TRANSACTIONS_DATABASE_CONNECTION_POOL_SIZE=${var.mithril_aggregator_cardano_blocks_transactions_database_connection_pool_size}",
       "export CARDANO_TRANSACTIONS_PROVER_CACHE_POOL_SIZE=${var.mithril_aggregator_cardano_transactions_prover_cache_pool_size}",
       "export CARDANO_TRANSACTIONS_DATABASE_CONNECTION_POOL_SIZE=${var.mithril_aggregator_cardano_transactions_database_connection_pool_size}",
+      "export MINIMUM_SIGNING_WINDOW_MS=${var.mithril_aggregator_minimum_signing_window_ms}",
       "export CUSTOM_ORIGIN_TAG_WHITE_LIST='${var.mithril_aggregator_custom_origin_tag_white_list}'",
       "export PUBLIC_SERVER_URL=${local.mithril_aggregator_endpoint_url}",
       <<-EOT

@@ -467,7 +467,14 @@ impl DependenciesBuilder {
         let config = AggregatorConfig::new(
             Duration::from_millis(self.configuration.run_interval()),
             self.configuration.is_follower_aggregator(),
+            Duration::from_millis(self.configuration.minimum_signing_window_ms()),
         );
+        self.configuration.check_minimum_signing_window().map_err(|e| {
+            DependenciesBuilderError::Initialization {
+                message: "Invalid minimum signing window.".to_string(),
+                error: Some(e),
+            }
+        })?;
         let runtime = AggregatorRuntime::new(
             config,
             None,

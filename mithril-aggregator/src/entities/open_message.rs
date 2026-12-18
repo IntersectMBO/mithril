@@ -1,4 +1,6 @@
-use chrono::{DateTime, Utc};
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
 
 use mithril_common::entities::{
     Epoch, PartyId, ProtocolMessage, SignedEntityType, SingleSignature,
@@ -46,6 +48,26 @@ impl OpenMessage {
             .map(|sig| sig.party_id.to_owned())
             .collect()
     }
+
+    /// Get the end of the signing window of an open message, counted from its creation, `None`
+    /// if there is no minimum signing window.
+    pub(crate) fn compute_signing_window_end(
+        &self,
+        minimum_signing_window: Duration,
+    ) -> Option<DateTime<Utc>> {
+        if minimum_signing_window.is_zero() {
+            return None;
+        }
+
+        let minimum_signing_window =
+            TimeDelta::from_std(minimum_signing_window).unwrap_or(TimeDelta::MAX);
+        let signing_window_end = self
+            .created_at
+            .checked_add_signed(minimum_signing_window)
+            .unwrap_or(DateTime::<Utc>::MAX_UTC);
+
+        Some(signing_window_end)
+    }
 }
 
 impl From<OpenMessageRecord> for OpenMessage {
@@ -80,7 +102,9 @@ impl From<OpenMessageWithSingleSignaturesRecord> for OpenMessage {
 
 #[cfg(test)]
 mod test {
-    use chrono::Utc;
+    use std::time::Duration;
+
+    use chrono::{DateTime, TimeDelta, Utc};
     use uuid::Uuid;
 
     use mithril_common::{
@@ -147,5 +171,35 @@ mod test {
         let result: OpenMessage = record.into();
 
         assert_eq!(expected, result);
+    }
+
+    #[test]
+    fn compute_signing_window_end_is_none_without_minimum_signing_window() {
+        let open_message = OpenMessage::dummy();
+
+        assert_eq!(
+            None,
+            open_message.compute_signing_window_end(Duration::ZERO)
+        );
+    }
+
+    #[test]
+    fn compute_signing_window_end_adds_the_minimum_signing_window_to_the_creation_date() {
+        let open_message = OpenMessage::dummy();
+
+        assert_eq!(
+            Some(open_message.created_at + TimeDelta::seconds(100)),
+            open_message.compute_signing_window_end(Duration::from_secs(100))
+        );
+    }
+
+    #[test]
+    fn compute_signing_window_end_saturates_when_the_minimum_signing_window_is_too_large() {
+        let open_message = OpenMessage::dummy();
+
+        assert_eq!(
+            Some(DateTime::<Utc>::MAX_UTC),
+            open_message.compute_signing_window_end(Duration::MAX)
+        );
     }
 }

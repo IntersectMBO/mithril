@@ -1,8 +1,9 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use config::{ConfigError, Map, Source, Value, ValueKind};
 use semver::Version;
 use serde::{Deserialize, Deserializer, de};
@@ -156,6 +157,12 @@ pub trait ConfigurationSource {
     /// Run Interval is the interval between two runtime cycles in ms
     fn run_interval(&self) -> u64 {
         panic!("run_interval is not implemented.");
+    }
+
+    /// Minimum time in ms given to the signers to send their signatures before a certificate
+    /// creation is attempted, counted from the moment the aggregator opens the message to sign
+    fn minimum_signing_window_ms(&self) -> u64 {
+        panic!("minimum_signing_window_ms is not implemented.");
     }
 
     /// Directory of the Cardano node store.
@@ -415,6 +422,36 @@ pub trait ConfigurationSource {
         Ok(allowed_discriminants)
     }
 
+    /// Check that the minimum signing window leaves the time to certify the open messages of the
+    /// allowed signed entity types before they expire.
+    ///
+    /// The certificate creation is attempted at the first cycle after the end of the window, so
+    /// the window plus the run interval must be lower than the open message timeout of each type.
+    fn check_minimum_signing_window(&self) -> StdResult<()> {
+        let minimum_signing_window = Duration::from_millis(self.minimum_signing_window_ms());
+        if minimum_signing_window.is_zero() {
+            return Ok(());
+        }
+
+        let run_interval = Duration::from_millis(self.run_interval());
+        let latest_certification_attempt_delay =
+            minimum_signing_window.saturating_add(run_interval);
+        for signed_entity_type in self.compute_allowed_signed_entity_types_discriminants()? {
+            if let Some(open_message_timeout) = signed_entity_type.get_open_message_timeout()
+                && latest_certification_attempt_delay >= open_message_timeout
+            {
+                return Err(anyhow!(
+                    "The minimum signing window ({} ms) plus the run interval ({} ms) must be lower than the open message timeout of {signed_entity_type} ({} ms), otherwise its open messages expire before being certified",
+                    minimum_signing_window.as_millis(),
+                    run_interval.as_millis(),
+                    open_message_timeout.as_millis(),
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
     /// Check if the HTTP server can serve static directories.
     fn allow_http_serve_directory(&self) -> bool {
         match self.snapshot_uploader_type() {
@@ -543,6 +580,13 @@ pub struct ServeCommandConfiguration {
     /// Run Interval is the interval between two runtime cycles in ms
     #[example = "`60000`"]
     pub run_interval: u64,
+
+    /// Minimum time in ms given to the signers to send their signatures before a certificate
+    /// creation is attempted, counted from the moment the aggregator opens the message to sign.
+    /// The window plus the run interval must be lower than the open message timeout of the
+    /// signed entity types
+    #[example = "`120000`"]
+    pub minimum_signing_window_ms: u64,
 
     /// Directory of the Cardano node store.
     pub db_directory: PathBuf,
@@ -860,6 +904,7 @@ impl ServeCommandConfiguration {
             server_port: 8000,
             public_server_url: None,
             run_interval: 5000,
+            minimum_signing_window_ms: 0,
             db_directory: PathBuf::new(),
             // Note: this is a band-aid solution to avoid IO operations in the `mithril-aggregator`
             // crate directory.
@@ -1011,6 +1056,10 @@ impl ConfigurationSource for ServeCommandConfiguration {
 
     fn run_interval(&self) -> u64 {
         self.run_interval
+    }
+
+    fn minimum_signing_window_ms(&self) -> u64 {
+        self.minimum_signing_window_ms
     }
 
     fn db_directory(&self) -> PathBuf {
@@ -1258,6 +1307,10 @@ pub struct DefaultConfiguration {
 
     /// Delay to wait between two signature processing attempts after an error
     pub signature_processor_wait_delay_on_error_ms: u64,
+
+    /// Minimum time in ms given to the signers to send their signatures before a certificate
+    /// creation is attempted, counted from the moment the aggregator opens the message to sign
+    pub minimum_signing_window_ms: u64,
 }
 
 impl Default for DefaultConfiguration {
@@ -1292,6 +1345,7 @@ impl Default for DefaultConfiguration {
             persist_usage_report_interval_in_seconds: 10,
             aggregate_signature_type: "Concatenation".to_string(),
             signature_processor_wait_delay_on_error_ms: 1000,
+            minimum_signing_window_ms: 0,
         }
     }
 }
@@ -1386,6 +1440,7 @@ impl Source for DefaultConfiguration {
             &namespace,
             myself.signature_processor_wait_delay_on_error_ms
         );
+        register_config_value!(result, &namespace, myself.minimum_signing_window_ms);
         Ok(result)
     }
 }
@@ -1459,6 +1514,87 @@ mod test {
             config.compute_allowed_signed_entity_types_discriminants().unwrap(),
             BTreeSet::from(SignedEntityConfig::DEFAULT_ALLOWED_DISCRIMINANTS)
         );
+    }
+
+    mod check_minimum_signing_window {
+        use super::*;
+
+        fn signed_entity_types(
+            discriminants: impl IntoIterator<Item = SignedEntityTypeDiscriminants>,
+        ) -> Option<String> {
+            Some(
+                discriminants
+                    .into_iter()
+                    .map(|discriminant| discriminant.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+        }
+
+        #[test]
+        fn succeeds_without_minimum_signing_window_whatever_the_run_interval() {
+            let config = ServeCommandConfiguration {
+                run_interval: 3_600_000,
+                minimum_signing_window_ms: 0,
+                signed_entity_types: signed_entity_types(SignedEntityTypeDiscriminants::all()),
+                ..ServeCommandConfiguration::new_sample(temp_dir!())
+            };
+
+            config
+                .check_minimum_signing_window()
+                .expect("Check should succeed without a minimum signing window");
+        }
+
+        #[test]
+        fn succeeds_when_window_and_run_interval_are_lower_than_every_open_message_timeout() {
+            let config = ServeCommandConfiguration {
+                run_interval: 60_000,
+                minimum_signing_window_ms: 539_000,
+                signed_entity_types: signed_entity_types(SignedEntityTypeDiscriminants::all()),
+                ..ServeCommandConfiguration::new_sample(temp_dir!())
+            };
+
+            config
+                .check_minimum_signing_window()
+                .expect("Check should succeed below the smallest open message timeout");
+        }
+
+        #[test]
+        fn fails_when_window_and_run_interval_reach_an_open_message_timeout() {
+            let config = ServeCommandConfiguration {
+                run_interval: 60_000,
+                minimum_signing_window_ms: 540_000,
+                signed_entity_types: signed_entity_types([
+                    SignedEntityTypeDiscriminants::CardanoTransactions,
+                ]),
+                ..ServeCommandConfiguration::new_sample(temp_dir!())
+            };
+
+            let error = config
+                .check_minimum_signing_window()
+                .expect_err("Check should fail when reaching the CardanoTransactions timeout");
+
+            assert!(
+                error.to_string().contains("CardanoTransactions"),
+                "Error should name the signed entity type: {error}"
+            );
+        }
+
+        #[test]
+        fn only_checks_the_allowed_signed_entity_types() {
+            let config = ServeCommandConfiguration {
+                run_interval: 60_000,
+                minimum_signing_window_ms: 1_000_000,
+                signed_entity_types: signed_entity_types([
+                    SignedEntityTypeDiscriminants::CardanoStakeDistribution,
+                ]),
+                ..ServeCommandConfiguration::new_sample(temp_dir!())
+            };
+
+            config
+                .check_minimum_signing_window()
+                .expect("Check should only use the timeouts of the allowed signed entity types");
+        }
     }
 
     #[test]

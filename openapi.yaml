@@ -4,7 +4,7 @@ info:
   # `mithril-common/src/lib.rs` file. If you plan to update it
   # here to reflect changes in the API, please also update the constant in the
   # Rust file.
-  version: 0.1.72
+  version: 0.1.73
   title: Mithril Aggregator Server
   description: |
     The REST API provided by a Mithril Aggregator Node in a Mithril network.
@@ -731,7 +731,7 @@ paths:
               $ref: "#/components/schemas/RegisterSingleSignatureMessage"
       responses:
         "201":
-          description: signatures registration succeeded
+          description: signatures registration succeeded, or the signature was already included in the certificate
         "202":
           description: signatures registration received and queued for later processing
         "400":
