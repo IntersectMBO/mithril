@@ -1,5 +1,6 @@
 //! Effect handler of the Mithril signer setup
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,6 +25,7 @@ pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
 };
 
 /// Permissions of the generated setup script: executable by everyone, writable by its owner
+#[cfg(unix)]
 const SIGNER_SETUP_SCRIPT_MODE: u32 = 0o755;
 
 /// Effect handler performing the I/O needed to setup a Mithril signer
@@ -102,6 +104,7 @@ impl EffectHandler for SignerEffectHandler {
             .with_context(|| format!("Could not write the setup script '{}'", path.display()))?;
         // Set after the write: the mode given on creation is reduced by the umask, and the
         // mode of an existing file is kept
+        #[cfg(unix)]
         tokio::fs::set_permissions(
             &path,
             std::fs::Permissions::from_mode(SIGNER_SETUP_SCRIPT_MODE),
@@ -643,6 +646,7 @@ mod tests {
         store
     }
 
+    #[cfg(unix)]
     fn file_mode(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
@@ -663,6 +667,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn export_writes_the_executable_setup_script_in_the_output_dir() {
         let dir = test_dir!();
@@ -679,6 +684,7 @@ mod tests {
         assert_eq!(0o755, file_mode(&path));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn export_replaces_an_existing_setup_script_and_makes_it_executable() {
         let dir = test_dir!();
