@@ -161,7 +161,7 @@ fn check_single_line_text(text: &str) -> Result<(), GenerationError> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::process::Command;
 

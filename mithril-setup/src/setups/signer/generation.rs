@@ -262,7 +262,7 @@ fn field_spec<'a>(schema: &'a [FieldSpec], key: &str) -> &'a FieldSpec {
         .unwrap_or_else(|| panic!("'{key}' is not a key of the signer schema"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -1003,6 +1003,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     mod provided_binaries {
         use std::os::unix::fs::PermissionsExt;
 
@@ -1582,6 +1583,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     mod privileges {
         use std::os::unix::fs::PermissionsExt;
 
