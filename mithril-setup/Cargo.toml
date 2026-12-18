@@ -16,6 +16,7 @@ publish = false
 [dependencies]
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+chrono = { workspace = true }
 clap = { workspace = true }
 config = { workspace = true }
 mithril-doc = { path = "../internal/mithril-doc" }

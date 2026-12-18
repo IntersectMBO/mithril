@@ -2,7 +2,9 @@
 
 use serde_json::json;
 
-use crate::guessing::{CardanoNetwork, MithrilNetworks, ReaderAdapter, SignerRuntimeDefaults};
+use crate::guessing::{
+    CardanoNetwork, DmqNetwork, MithrilNetworks, ReaderAdapter, SignerRuntimeDefaults,
+};
 
 /// Configuration values of a Mithril signer guessed for a Cardano network
 ///
@@ -28,6 +30,12 @@ pub struct SignerGuessedConfig {
 
     /// Interval in milliseconds between two runtime cycles of the signer
     pub run_interval: u64,
+
+    /// Version of the DMQ node to install, the minimum one supported on the Cardano network
+    pub dmq_version: Option<String>,
+
+    /// Magic number of the DMQ network paired with the Cardano network
+    pub dmq_network_magic: Option<u64>,
 }
 
 /// Guesses the configuration values of a Mithril signer
@@ -72,6 +80,9 @@ impl SignerGuesserConfig for MithrilNetworksSignerGuesserConfig {
                 .map(protocol_configuration_reader_adapter_config),
             store_retention_limit: defaults.store_retention_limit,
             run_interval: defaults.run_interval,
+            dmq_version: self.mithril_networks.dmq_minimum_version(network).map(str::to_string),
+            dmq_network_magic: DmqNetwork::from_cardano_network(network)
+                .map(|dmq_network| dmq_network.magic()),
         }
     }
 }
@@ -110,6 +121,7 @@ mod tests {
 
     const NETWORKS_JSON: &str = r#"{
         "preview": {
+            "dmq-minimum-version": "0.8.0.0",
             "mithril-networks": [
                 {
                     "first-preview": {
@@ -273,6 +285,52 @@ mod tests {
     }
 
     #[test]
+    fn guesses_the_dmq_version_of_the_cardano_network() {
+        let guess = guesser().guess(CardanoNetwork::Preview);
+
+        assert_eq!(Some("0.8.0.0".to_string()), guess.dmq_version);
+    }
+
+    #[test]
+    fn guesses_no_dmq_version_when_networks_json_does_not_declare_it() {
+        for network in [
+            CardanoNetwork::Preprod,
+            CardanoNetwork::Devnet,
+            CardanoNetwork::Private(4),
+        ] {
+            let guess = guesser().guess(network);
+
+            assert_eq!(None, guess.dmq_version, "for {network:?}");
+        }
+    }
+
+    #[test]
+    fn guesses_the_magic_of_the_dmq_network_paired_with_the_cardano_network() {
+        let guesser = guesser_without_mithril_network();
+
+        for network in [
+            CardanoNetwork::Mainnet,
+            CardanoNetwork::Preprod,
+            CardanoNetwork::Preview,
+            CardanoNetwork::Devnet,
+        ] {
+            let expected = DmqNetwork::from_cardano_network(network).map(|dmq| dmq.magic());
+
+            let guess = guesser.guess(network);
+
+            assert!(expected.is_some(), "for {network:?}");
+            assert_eq!(expected, guess.dmq_network_magic, "for {network:?}");
+        }
+    }
+
+    #[test]
+    fn guesses_no_dmq_magic_on_a_private_network() {
+        let guess = guesser().guess(CardanoNetwork::Private(4));
+
+        assert_eq!(None, guess.dmq_network_magic);
+    }
+
+    #[test]
     fn embedded_guesser_guesses_the_local_aggregator_on_the_devnet() {
         let guess = MithrilNetworksSignerGuesserConfig::embedded().guess(CardanoNetwork::Devnet);
 
@@ -300,6 +358,8 @@ mod tests {
                 guess.protocol_configuration_reader_adapter_config.is_some(),
                 "for {network:?}"
             );
+            assert!(guess.dmq_version.is_some(), "for {network:?}");
+            assert!(guess.dmq_network_magic.is_some(), "for {network:?}");
         }
     }
 }

@@ -11,6 +11,7 @@ pub(crate) struct NodeCommandLine {
     pub kes_agent_socket: Option<String>,
     pub operational_certificate: Option<String>,
     pub bulk_credentials_file: Option<String>,
+    pub host_addr: Option<String>,
     pub start_as_non_producing_node: bool,
 }
 
@@ -47,6 +48,7 @@ impl NodeCommandLine {
                 "shelley-operational-certificate" => &mut command_line.operational_certificate,
                 "shelley-kes-agent-socket" => &mut command_line.kes_agent_socket,
                 "bulk-credentials-file" => &mut command_line.bulk_credentials_file,
+                "host-addr" => &mut command_line.host_addr,
                 _ => continue,
             };
             if value.is_some() {
@@ -160,6 +162,23 @@ mod tests {
             },
             command_line
         );
+    }
+
+    #[test]
+    fn parses_the_host_address() {
+        for args in [
+            &["run", "--host-addr", "192.168.1.60", "--port", "3001"][..],
+            &["run", "--host-addr=192.168.1.60", "--port=3001"][..],
+        ] {
+            assert_eq!(
+                NodeCommandLine {
+                    host_addr: Some("192.168.1.60".to_string()),
+                    ..NodeCommandLine::default()
+                },
+                parse(args),
+                "for {args:?}"
+            );
+        }
     }
 
     #[test]
