@@ -111,6 +111,8 @@ impl MigrateCommand {
         let mut dependencies_builder =
             DependenciesBuilder::new(root_logger.clone(), Arc::new(config));
 
+        dependencies_builder.ensure_main_sqlite_db_exists()?;
+
         dependencies_builder
             .create_database_command_container()
             .await
@@ -165,6 +167,8 @@ impl VacuumCommand {
         let mut dependencies_builder =
             DependenciesBuilder::new(root_logger.clone(), Arc::new(config.clone()));
 
+        dependencies_builder.ensure_main_sqlite_db_exists()?;
+
         let dependency_container =
             dependencies_builder
                 .create_database_command_container()
@@ -187,7 +191,7 @@ impl VacuumCommand {
 mod tests {
     use std::sync::Arc;
 
-    use mithril_common::temp_dir;
+    use mithril_common::{temp_dir, temp_dir_create};
 
     use crate::test::TestLogger;
 
@@ -205,5 +209,37 @@ mod tests {
             .create_database_command_container()
             .await
             .expect("Expected container creation to succeed without panicking");
+    }
+
+    #[tokio::test]
+    async fn fail_without_creating_the_database_if_it_does_not_exist() {
+        let stores_directory = temp_dir_create!().join("missing");
+        let config_builder = || {
+            config::Config::builder()
+                .set_override("data_stores_directory", "unused")
+                .unwrap()
+        };
+
+        let subcommands = vec![
+            DatabaseSubCommand::Migrate(MigrateCommand {
+                stores_directory: stores_directory.clone(),
+            }),
+            DatabaseSubCommand::Vacuum(VacuumCommand {
+                stores_directory: stores_directory.clone(),
+            }),
+        ];
+
+        for subcommand in subcommands {
+            let error = subcommand
+                .execute(TestLogger::stdout(), config_builder())
+                .await
+                .unwrap_err();
+
+            assert!(
+                format!("{error:?}").contains("does not exist"),
+                "unexpected error for {subcommand:?}: {error:?}"
+            );
+            assert!(!stores_directory.exists());
+        }
     }
 }

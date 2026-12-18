@@ -234,6 +234,8 @@ impl ExportGenesisSubCommand {
         let mithril_era = resolve_mithril_era(self.mithril_era)?;
         let mut dependencies_builder =
             DependenciesBuilder::new(root_logger.clone(), Arc::new(config.clone()));
+
+        dependencies_builder.ensure_main_sqlite_db_exists()?;
         let dependencies = dependencies_builder
             .create_genesis_container(mithril_era)
             .await
@@ -291,6 +293,8 @@ impl ImportGenesisSubCommand {
         let mithril_era = resolve_mithril_era(self.mithril_era)?;
         let mut dependencies_builder =
             DependenciesBuilder::new(root_logger.clone(), Arc::new(config.clone()));
+
+        dependencies_builder.ensure_main_sqlite_db_exists()?;
         let dependencies = dependencies_builder
             .create_genesis_container(mithril_era)
             .await
@@ -420,6 +424,8 @@ impl BootstrapGenesisSubCommand {
         let mithril_era = resolve_mithril_era(self.mithril_era)?;
         let mut dependencies_builder =
             DependenciesBuilder::new(root_logger.clone(), Arc::new(config.clone()));
+
+        dependencies_builder.ensure_main_sqlite_db_exists()?;
         let dependencies = dependencies_builder
             .create_genesis_container(mithril_era)
             .await
@@ -519,7 +525,6 @@ mod tests {
     #[cfg(feature = "snark")]
     use mithril_common::crypto_helper::GenesisEd25519Signer;
     use mithril_common::temp_dir;
-    #[cfg(feature = "snark")]
     use mithril_common::temp_dir_create;
 
     use crate::test::TestLogger;
@@ -638,6 +643,56 @@ mod tests {
             .expect("upgrade should succeed");
         assert!(target.join("genesis.sk").exists());
         assert!(target.join("genesis.vk").exists());
+    }
+
+    #[tokio::test]
+    async fn fail_without_creating_the_database_if_it_does_not_exist() {
+        let stores_directory = temp_dir_create!().join("missing");
+        let config_builder = || {
+            config::Config::builder()
+                .set_override("cardano_node_socket_path", "unused")
+                .unwrap()
+                .set_override("network", "devnet")
+                .unwrap()
+                .set_override("network_magic", 42)
+                .unwrap()
+                .set_override("chain_observer_type", "fake")
+                .unwrap()
+                .set_override(
+                    "data_stores_directory",
+                    stores_directory.to_string_lossy().to_string(),
+                )
+                .unwrap()
+        };
+        let mithril_era = Some(SupportedEra::Pythagoras);
+        let subcommands = [
+            GenesisSubCommand::Export(ExportGenesisSubCommand {
+                target_path: stores_directory.join("payload"),
+                mithril_era,
+            }),
+            GenesisSubCommand::Import(ImportGenesisSubCommand {
+                signed_payload_path: stores_directory.join("signed-payload"),
+                genesis_verification_key: "unused".to_string(),
+                mithril_era,
+            }),
+            GenesisSubCommand::Bootstrap(BootstrapGenesisSubCommand {
+                genesis_secret_key: "unused".to_string(),
+                mithril_era,
+            }),
+        ];
+
+        for subcommand in subcommands {
+            let error = subcommand
+                .execute(TestLogger::stdout(), config_builder())
+                .await
+                .unwrap_err();
+
+            assert!(
+                format!("{error:?}").contains("does not exist"),
+                "unexpected error for {subcommand:?}: {error:?}"
+            );
+            assert!(!stores_directory.exists());
+        }
     }
 
     #[tokio::test]

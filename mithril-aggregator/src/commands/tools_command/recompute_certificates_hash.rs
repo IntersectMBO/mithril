@@ -54,6 +54,8 @@ impl RecomputeCertificatesHashCommand {
         let mut dependencies_builder =
             DependenciesBuilder::new(root_logger.clone(), Arc::new(config.clone()));
 
+        dependencies_builder.ensure_main_sqlite_db_exists()?;
+
         let dependencies_container = dependencies_builder
             .create_tools_command_container()
             .await
@@ -92,7 +94,7 @@ impl RecomputeCertificatesHashCommand {
 mod tests {
     use std::sync::Arc;
 
-    use mithril_common::temp_dir;
+    use mithril_common::{temp_dir, temp_dir_create};
 
     use crate::test::TestLogger;
 
@@ -110,5 +112,27 @@ mod tests {
             .create_tools_command_container()
             .await
             .expect("Expected container creation to succeed without panicking");
+    }
+
+    #[tokio::test]
+    async fn fail_without_creating_the_database_if_it_does_not_exist() {
+        let stores_directory = temp_dir_create!().join("missing");
+        let config_builder = config::Config::builder()
+            .set_override(
+                "data_stores_directory",
+                stores_directory.to_string_lossy().to_string(),
+            )
+            .unwrap();
+
+        let error = RecomputeCertificatesHashCommand {}
+            .execute(TestLogger::stdout(), config_builder)
+            .await
+            .unwrap_err();
+
+        assert!(
+            format!("{error:?}").contains("does not exist"),
+            "unexpected error: {error:?}"
+        );
+        assert!(!stores_directory.exists());
     }
 }
