@@ -133,6 +133,16 @@ impl SignedEntityRecord {
         }
     }
 
+    pub(crate) fn dummy_for_certificate(certificate: &super::CertificateRecord) -> Self {
+        Self {
+            signed_entity_id: format!("entity-{}", certificate.certificate_id),
+            signed_entity_type: certificate.signed_entity_type.clone(),
+            certificate_id: certificate.certificate_id.clone(),
+            artifact: "{}".to_string(),
+            created_at: certificate.sealed_at,
+        }
+    }
+
     pub(crate) fn from_cardano_stake_distribution(
         cardano_stake_distribution: CardanoStakeDistribution,
     ) -> Self {

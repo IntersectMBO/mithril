@@ -444,6 +444,7 @@ Commands:
   recompute-certificates-hash      Load all certificates in the database to recompute their hash and update all related entities
   generate-keypair                 Generate a new keypair
   clear-immutables-archives-cache  Clear the cache directory of the immutable files compressed archives
+  prune-certificates               Prune the old certificates, and their signed entities, from the aggregator database
   help                             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -474,6 +475,34 @@ Add the `--delete` option to delete the archives:
 
 - The aggregator must not be running while this command is executed.
 - With the `local` snapshot uploader, the archives are served directly from the cache directory: deleting them will break the download of the existing Cardano database snapshots until the archives are re-built.
+
+:::
+
+Run the 'tools prune-certificates' command to prune the old certificates, and their signed entities, from the aggregator database, then verify the certificate chain and vacuum the database.
+
+The certificates of the epoch of the latest certificate, and of the previous epochs (`5` by default, see `--retention`), are all kept. For the older epochs, only the certificates needed to verify the chain, the ones of the stake distributions, and the first one of each signed entity type in each epoch are kept.
+
+The command uses the configuration of the aggregator: the stores directory (`DATA_STORES_DIRECTORY`, or the `--stores-directory` option) and the genesis verification key (`GENESIS_VERIFICATION_KEY`) are mandatory, even for a dry run.
+If the certificate chain contains SNARK certificates, the circuit verification key registry (`CIRCUIT_VERIFICATION_KEY_REGISTRY_URL`) is mandatory too.
+
+Use the `--dry-run` option to only display the number of records that would be pruned:
+
+```bash
+./mithril-aggregator tools prune-certificates --dry-run
+```
+
+Then prune the certificates:
+
+```bash
+./mithril-aggregator tools prune-certificates
+```
+
+:::warning
+
+- The aggregator must not be running while this command is executed.
+- The pending migrations of the database are applied, even with the `--dry-run` option.
+- Back up the database first: it must be restored if the pruning or the verification of the certificate chain fails.
+- The vacuum may temporarily need up to twice the size of the database in free disk space.
 
 :::
 
@@ -557,6 +586,7 @@ Here are the available subcommands:
 | **database vacuum**                       | Vacuum the aggregator main database                                                                                                       |
 | **tools recompute-certificates-hash**     | Loads all certificates in the database, recomputing their hash, and updating all related entities                                         |
 | **tools generate-keypair ed25519**        | generates an ed25519 keypair                                                                                                              |
+| **tools prune-certificates**              | Prunes the old certificates, and their signed entities, from the aggregator database                                                      |
 | **circuit-key-registry export**           | Exports the circuit verification key digests of the network                                                                               |
 | **circuit-key-registry whitelist**        | Whitelists a circuit verification key in the signed registry                                                                              |
 | **circuit-key-registry expire**           | Expires a circuit verification key in the signed registry at its last allowed epoch                                                       |
@@ -721,6 +751,16 @@ Here is a list of the available parameters for the serve command:
 | -------------------- | ------------------- | :------------------: | -------------------- | -------------------------------------------------- | ------------- | -------------------------------- | :----------------: |
 | `delete`             | `--delete`          |          -           | -                    | Delete the archives, without it nothing is deleted | `false`       | -                                |         -          |
 | `snapshot_directory` | -                   |          -           | `SNAPSHOT_DIRECTORY` | Directory where the snapshot archives are stored   | `.`           | `./mithril-aggregator/snapshots` | :heavy_check_mark: |
+
+`tools prune-certificates` command:
+
+| Parameter                               | Command line (long)  | Command line (short) | Environment variable                    | Description                                                                                                                                                                                                                                                      | Default value | Example                                                                                                                                          |     Mandatory      |
+| --------------------------------------- | -------------------- | :------------------: | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------: |
+| `data_stores_directory`                 | `--stores-directory` |          -           | `DATA_STORES_DIRECTORY`                 | Directory of the aggregator databases                                                                                                                                                                                                                            | -             | `./mithril-aggregator/stores`                                                                                                                    | :heavy_check_mark: |
+| `retention`                             | `--retention`        |          -           | -                                       | Number of epochs, before the epoch of the latest certificate, for which all the certificates are kept (at least `3`)                                                                                                                                             | `5`           | -                                                                                                                                                |         -          |
+| `dry_run`                               | `--dry-run`          |          -           | -                                       | Only print the number of records that would be pruned, without pruning them                                                                                                                                                                                      | `false`       | -                                                                                                                                                |         -          |
+| `genesis_verification_key`              | -                    |          -           | `GENESIS_VERIFICATION_KEY`              | Genesis verification key                                                                                                                                                                                                                                         | -             | -                                                                                                                                                | :heavy_check_mark: |
+| `circuit_verification_key_registry_url` | -                    |          -           | `CIRCUIT_VERIFICATION_KEY_REGISTRY_URL` | URL of the signed circuit verification key registry enforced on the certificates whose aggregate signature type requires it.<br/><br/>A `file://` URL reads the registry from a local file (tests and local deployments). An empty URL means no registry source. | -             | `https://raw.githubusercontent.com/IntersectMBO/mithril/main/mithril-infra/configuration/release-mainnet/circuit-verification-key-registry.json` |         -          |
 
 `protocol-configuration export-markers` command:
 

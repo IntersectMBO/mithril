@@ -1,3 +1,4 @@
+mod certificate_pruner;
 mod certificates_hash_migrator;
 #[cfg(feature = "snark")]
 mod circuit_key_registry;
@@ -12,6 +13,7 @@ mod single_signature_authenticator;
 pub mod url_sanitizer;
 mod vacuum_tracker;
 
+pub use certificate_pruner::CertificatePruner;
 pub use certificates_hash_migrator::CertificatesHashMigrator;
 #[cfg(feature = "snark")]
 pub use circuit_key_registry::CircuitKeyRegistryTools;
