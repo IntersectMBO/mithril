@@ -88,7 +88,8 @@ impl CardanoDbUtils {
                 r#" -e CARDANO_CONFIG_JSON_MERGE='{"LedgerDB": { "Backend": "V1LMDB" }}'"#
             }
             LedgerFormat::Lsm => {
-                r#" -e CARDANO_CONFIG_JSON_MERGE='{"LedgerDB": { "Backend": "V2LSM" }}'"#
+                // The backend is set in both configuration layouts of the Docker images: at the root up to `11.1`, nested since `11.2`
+                r#" -e CARDANO_CONFIG_JSON_MERGE='{"LedgerDB": { "Backend": "V2LSM" }, "Configuration": { "Storage": { "LedgerDB": { "Backend": "V2LSM" } } }}'"#
             }
             _ => "",
         };
@@ -255,8 +256,26 @@ mod test {
 
         assert_eq!(
             run_command,
-            r#"docker run -v cardano-node-ipc:/ipc -v cardano-node-data:/data --mount type=bind,source="/path/to/db",target=/data/db/ -e NETWORK=mainnet -e CARDANO_CONFIG_JSON_MERGE='{"LedgerDB": { "Backend": "V2LSM" }}' --security-opt seccomp=unconfined ghcr.io/intersectmbo/cardano-node:10.7.1"#
+            r#"docker run -v cardano-node-ipc:/ipc -v cardano-node-data:/data --mount type=bind,source="/path/to/db",target=/data/db/ -e NETWORK=mainnet -e CARDANO_CONFIG_JSON_MERGE='{"LedgerDB": { "Backend": "V2LSM" }, "Configuration": { "Storage": { "LedgerDB": { "Backend": "V2LSM" } } }}' --security-opt seccomp=unconfined ghcr.io/intersectmbo/cardano-node:10.7.1"#
         )
+    }
+
+    #[test]
+    fn get_docker_run_command_for_lsm_ledger_sets_the_backend_in_the_nested_node_configuration() {
+        let run_command = CardanoDbUtils::get_docker_run_command(
+            Path::new("/path/to/db"),
+            "mainnet",
+            "11.2.4",
+            LedgerFormat::Lsm,
+        )
+        .unwrap();
+
+        assert!(
+            run_command.contains(
+                r#""Configuration": { "Storage": { "LedgerDB": { "Backend": "V2LSM" } } }"#
+            ),
+            "Unexpected command: {run_command}"
+        );
     }
 
     #[test]
@@ -287,7 +306,7 @@ mod test {
 
         assert_eq!(
             run_command,
-            r#"docker run -v cardano-node-ipc:/ipc -v cardano-node-data:/data --mount type=bind,source="/path/to/db",target=/data/db/ -e NETWORK=mainnet -e CARDANO_CONFIG_JSON_MERGE='{"LedgerDB": { "Backend": "V2LSM" }}' --security-opt seccomp=unconfined ghcr.io/intersectmbo/cardano-node:latest"#
+            r#"docker run -v cardano-node-ipc:/ipc -v cardano-node-data:/data --mount type=bind,source="/path/to/db",target=/data/db/ -e NETWORK=mainnet -e CARDANO_CONFIG_JSON_MERGE='{"LedgerDB": { "Backend": "V2LSM" }, "Configuration": { "Storage": { "LedgerDB": { "Backend": "V2LSM" } } }}' --security-opt seccomp=unconfined ghcr.io/intersectmbo/cardano-node:latest"#
         )
     }
 
