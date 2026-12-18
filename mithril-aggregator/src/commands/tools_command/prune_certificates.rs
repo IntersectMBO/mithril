@@ -116,13 +116,15 @@ impl PruneCertificatesCommand {
         eprintln!("WARNING: It is strongly recommended to backup the database beforehand");
         eprintln!();
 
-        println!(
-            "Stores directory: {}",
-            config.data_stores_directory.display()
-        );
+        let stores_directory = config.data_stores_directory.clone();
+        println!("Stores directory: {}", stores_directory.display());
 
         let mut dependencies_builder =
             DependenciesBuilder::new(root_logger.clone(), Arc::new(config));
+
+        // Checked before building the dependencies, which would create an empty database
+        dependencies_builder.ensure_main_sqlite_db_exists()?;
+
         let connection = dependencies_builder
             .create_tools_command_container()
             .await
@@ -377,9 +379,26 @@ mod tests {
     #[tokio::test]
     async fn do_nothing_if_the_database_has_no_certificate() {
         let stores_directory = temp_dir_create!();
+        main_db_file_connection(&database_path(&stores_directory)).unwrap();
 
         execute(&stores_directory, true).await.unwrap();
         execute(&stores_directory, false).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fail_without_creating_the_database_if_it_does_not_exist() {
+        let stores_directory = temp_dir_create!().join("missing");
+
+        for dry_run in [true, false] {
+            let error = execute(&stores_directory, dry_run).await.unwrap_err();
+
+            assert!(
+                format!("{error:?}")
+                    .contains(&database_path(&stores_directory).display().to_string()),
+                "unexpected error: {error:?}"
+            );
+            assert!(!stores_directory.exists());
+        }
     }
 
     #[tokio::test]
@@ -404,6 +423,7 @@ mod tests {
     #[tokio::test]
     async fn fail_before_reading_the_certificates_if_the_genesis_verification_key_is_invalid() {
         let stores_directory = temp_dir_create!();
+        main_db_file_connection(&database_path(&stores_directory)).unwrap();
 
         let error = execute_with_genesis_key(&stores_directory, false, "invalid")
             .await
