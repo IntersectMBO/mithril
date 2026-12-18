@@ -161,5 +161,15 @@ create table cardano_tx (
 create index block_hash_transaction_hash_index on cardano_tx(block_hash, transaction_hash);
 "#,
         ),
+        // Migration 11. Empty legacy ranges contribute no leaves to the signed map.
+        SqlMigration::new(
+            11,
+            r#"
+create table block_range_root_legacy_progress (
+    id integer primary key check (id = 1),
+    start integer not null
+);
+"#,
+        ),
     ]
 }

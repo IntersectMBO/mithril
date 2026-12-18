@@ -168,6 +168,32 @@ impl CardanoTransactionRepository {
         connection.fetch_collect(InsertLegacyBlockRangeRootQuery::insert_many(records)?)
     }
 
+    /// Return the last completed legacy range, including a transaction-free tail.
+    pub fn last_completed_legacy_range(&self) -> StdResult<Option<BlockRange>> {
+        let start: Option<i64> = self.connection_pool.connection()?.query_single_cell(
+            "select max(start) from (
+                select max(start) as start from block_range_root_legacy
+                union all select start from block_range_root_legacy_progress
+            )",
+            &[],
+        )?;
+        Ok(start
+            .map(u64::try_from)
+            .transpose()?
+            .map(|n| BlockRange::from_block_number(BlockNumber(n))))
+    }
+
+    /// Record the final empty range only after all preceding roots have been stored.
+    pub fn mark_empty_legacy_block_range(&self, range: BlockRange) -> StdResult<()> {
+        let connection = self.connection_pool.connection()?;
+        let mut statement = connection.prepare(
+            "insert or replace into block_range_root_legacy_progress (id, start) values (1, ?)",
+        )?;
+        statement.bind((1, i64::try_from(range.start)?))?;
+        statement.next()?;
+        Ok(())
+    }
+
     /// Get the highest [ChainPoint] of the cardano transactions stored in the database.
     pub async fn get_transaction_highest_chain_point(&self) -> StdResult<Option<ChainPoint>> {
         let first_transaction_with_highest_block_number = self
@@ -439,6 +465,11 @@ from (select max(start) as highest from block_range_root) max_new,
                 block_number,
             )?,
         )?;
+        // Invalidate the empty tail in the same transaction as the corresponding roots.
+        let mut clear_progress =
+            connection.prepare("delete from block_range_root_legacy_progress where start >= ?")?;
+        clear_progress.bind((1, i64::try_from(BlockRange::start(block_number))?))?;
+        clear_progress.next()?;
 
         transaction.commit()?;
         Ok(())
