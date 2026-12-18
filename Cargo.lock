@@ -4870,7 +4870,6 @@ dependencies = [
  "kes-summed-ed25519",
  "mithril-common",
  "mockall",
- "nom 8.0.0",
  "pallas-addresses",
  "pallas-codec",
  "pallas-crypto",

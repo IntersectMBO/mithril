@@ -136,8 +136,9 @@ mod tests {
             }))
         }
 
-        async fn get_current_stake_distribution(
+        async fn get_stake_distribution_for_epoch(
             &self,
+            _epoch: Epoch,
         ) -> Result<Option<StakeDistribution>, ChainObserverError> {
             Err(ChainObserverError::General(anyhow!(
                 "this should not be called in the TimePointProvider"
