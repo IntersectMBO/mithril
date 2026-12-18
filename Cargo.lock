@@ -5304,6 +5304,7 @@ version = "0.1.6"
 dependencies = [
  "anyhow",
  "async-trait",
+ "chrono",
  "clap",
  "config",
  "mithril-doc",
