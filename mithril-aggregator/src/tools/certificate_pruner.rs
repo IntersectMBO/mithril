@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::Context;
+use async_trait::async_trait;
 use slog::{Logger, info};
 
 use mithril_common::StdResult;
@@ -9,6 +10,7 @@ use mithril_common::entities::{Certificate, Epoch};
 use mithril_common::logging::LoggerExtensions;
 
 use crate::database::repository::{CertificateRepository, PrunedCertificatesSummary};
+use crate::services::EpochPruningTask;
 
 /// Tool to prune the old certificates, and their signed entities, of an aggregator database.
 ///
@@ -83,6 +85,19 @@ impl CertificatePruner {
 
     async fn get_latest_certificate(&self) -> StdResult<Option<Certificate>> {
         Ok(self.certificate_repository.get_latest_certificates(1).await?.pop())
+    }
+}
+
+#[async_trait]
+impl EpochPruningTask for CertificatePruner {
+    fn pruned_data(&self) -> &'static str {
+        "Certificate"
+    }
+
+    async fn prune(&self, current_epoch: Epoch) -> StdResult<()> {
+        CertificatePruner::prune(self, current_epoch).await?;
+
+        Ok(())
     }
 }
 
@@ -169,6 +184,24 @@ mod tests {
         // Epochs 4 to 7 are kept, even if there is no certificate for the epoch 7 yet
         assert_eq!(pruned(3), pruner.prune(Epoch(7)).await.unwrap());
         assert_eq!(pruned(0), pruner.count_prunable(Epoch(7)).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn as_an_epoch_pruning_task_prune_below_the_retention_of_the_given_epoch() {
+        let repository = repository_with_one_prunable_certificate_per_epoch(&[1, 2, 3, 4, 5, 6]);
+        let pruner = pruner(repository, 3, |verifier| {
+            verifier
+                .expect_verify_certificate_chain()
+                .once()
+                .returning(|_| Ok(()));
+        });
+
+        assert_eq!(pruned(3), pruner.count_prunable(Epoch(7)).await.unwrap());
+
+        EpochPruningTask::prune(&pruner, Epoch(7)).await.unwrap();
+
+        assert_eq!(pruned(0), pruner.count_prunable(Epoch(7)).await.unwrap());
+        assert_eq!(pruned(1), pruner.count_prunable(Epoch(8)).await.unwrap());
     }
 
     #[tokio::test]
