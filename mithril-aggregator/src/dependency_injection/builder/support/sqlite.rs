@@ -1,4 +1,4 @@
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 
 use mithril_persistence::database::{ApplicationNodeType, SqlMigration};
 use mithril_persistence::sqlite::{
@@ -13,6 +13,23 @@ use crate::dependency_injection::{DependenciesBuilder, DependenciesBuilderError,
 use crate::{ExecutionEnvironment, get_dependency};
 
 impl DependenciesBuilder {
+    /// Check if a sqlite database exists, without creating it nor its directory.
+    ///
+    /// Always succeed if in test environment, and the database is in memory.
+    fn ensure_sqlite_db_exists(&self, sqlite_file_name: &str) -> Result<()> {
+        let store_directory = self.configuration.data_stores_directory();
+        match self.configuration.environment() {
+            ExecutionEnvironment::Test if store_directory.to_string_lossy() == ":memory:" => Ok(()),
+            _ => store_directory.join(sqlite_file_name).exists().ok_or(
+                anyhow!(
+                    "The database '{}' does not exist",
+                    store_directory.join(sqlite_file_name).display()
+                )
+                .into(),
+            ),
+        }
+    }
+
     fn setup_connection_builder(
         &self,
         sqlite_file_name: &str,
@@ -75,6 +92,12 @@ impl DependenciesBuilder {
             )?)
         )
     }
+
+    /// Check if the main SQLite database file exists (always true in memory, in the test environment)
+    pub fn ensure_main_sqlite_db_exists(&self) -> Result<()> {
+        self.ensure_sqlite_db_exists(SQLITE_FILE)
+    }
+
     /// Get EventStore SQLite connection
     pub async fn get_event_store_sqlite_connection(&mut self) -> Result<Arc<SqliteConnection>> {
         get_dependency!(
@@ -109,5 +132,67 @@ impl DependenciesBuilder {
         &mut self,
     ) -> Result<Arc<SqliteConnectionPool>> {
         get_dependency!(self.sqlite_connection_cardano_transaction_pool)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use mithril_common::temp_dir_create;
+
+    use crate::ServeCommandConfiguration;
+
+    use super::*;
+
+    fn builder(
+        environment: ExecutionEnvironment,
+        data_stores_directory: PathBuf,
+    ) -> DependenciesBuilder {
+        let config = ServeCommandConfiguration {
+            environment,
+            data_stores_directory,
+            ..ServeCommandConfiguration::new_sample(temp_dir_create!())
+        };
+
+        DependenciesBuilder::new_with_stdout_logger(Arc::new(config))
+    }
+
+    #[test]
+    fn ensure_sqlite_db_exists_succeeds_if_the_database_file_exists() {
+        let stores_directory = temp_dir_create!();
+        std::fs::File::create(stores_directory.join("test.sqlite3")).unwrap();
+
+        builder(ExecutionEnvironment::Production, stores_directory)
+            .ensure_sqlite_db_exists("test.sqlite3")
+            .unwrap();
+    }
+
+    #[test]
+    fn ensure_sqlite_db_exists_fails_without_creating_anything_if_the_database_file_does_not_exist()
+    {
+        let stores_directory = temp_dir_create!().join("missing");
+
+        let error = builder(ExecutionEnvironment::Production, stores_directory.clone())
+            .ensure_sqlite_db_exists("test.sqlite3")
+            .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains(&stores_directory.join("test.sqlite3").display().to_string()),
+            "unexpected error: {error:?}"
+        );
+        assert!(!stores_directory.exists());
+    }
+
+    #[test]
+    fn ensure_sqlite_db_exists_succeeds_for_an_in_memory_database_only_in_test_environment() {
+        builder(ExecutionEnvironment::Test, PathBuf::from(":memory:"))
+            .ensure_sqlite_db_exists("test.sqlite3")
+            .unwrap();
+        builder(ExecutionEnvironment::Production, PathBuf::from(":memory:"))
+            .ensure_sqlite_db_exists("test.sqlite3")
+            .unwrap_err();
     }
 }

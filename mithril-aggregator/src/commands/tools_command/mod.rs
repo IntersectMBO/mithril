@@ -1,9 +1,11 @@
 mod clear_immutables_archives_cache;
 mod generate_keypair;
+mod prune_certificates;
 mod recompute_certificates_hash;
 
 pub use clear_immutables_archives_cache::*;
 pub use generate_keypair::*;
+pub use prune_certificates::*;
 pub use recompute_certificates_hash::*;
 
 use clap::{Parser, Subcommand};
@@ -40,6 +42,7 @@ impl ToolsCommand {
             RecomputeCertificatesHash = { RecomputeCertificatesHashCommand },
             GenerateKeypair = { GenerateKeypairCommand },
             ClearImmutablesArchivesCache = { ClearImmutablesArchivesCacheCommand },
+            PruneCertificates = { PruneCertificatesCommand },
         )
     }
 }
@@ -61,6 +64,21 @@ pub enum ToolsSubCommand {
     ///
     /// Must not be run while the aggregator is running.
     ClearImmutablesArchivesCache(ClearImmutablesArchivesCacheCommand),
+
+    /// Prune the old certificates, and their signed entities, from the aggregator database.
+    ///
+    /// The genesis and master certificates, the certificates of the Mithril and Cardano stake
+    /// distributions, and the first certificate of each signed entity type in each epoch are
+    /// always kept.
+    ///
+    /// After pruning, the certificate chain is verified from the latest certificate: if it is
+    /// invalid the command fails and the database must be restored from its backup.
+    ///
+    /// Must not be run while the aggregator is running. Since it will modify the aggregator SQLite
+    /// database it's strongly recommended to back up it before running this command.
+    ///
+    /// Pending database migrations are applied, even with '--dry-run'.
+    PruneCertificates(PruneCertificatesCommand),
 }
 
 impl ToolsSubCommand {
@@ -75,6 +93,7 @@ impl ToolsSubCommand {
             Self::ClearImmutablesArchivesCache(cmd) => {
                 cmd.execute(root_logger, config_builder).await
             }
+            Self::PruneCertificates(cmd) => cmd.execute(root_logger, config_builder).await,
         }
     }
 }
