@@ -1,5 +1,5 @@
 use anyhow::Context;
-use chrono::Local;
+use chrono::{Local, Utc};
 use slog::{Logger, info, trace, warn};
 use std::fmt::Display;
 use std::sync::Arc;
@@ -350,6 +350,13 @@ impl AggregatorRuntime {
                 "AggregatorRuntime in the state SIGNING can not get current time point from chain"
             })?;
 
+        if state.current_time_point.epoch < last_time_point.epoch {
+            // SIGNING > IDLE
+            info!(self.logger, "→ Epoch changed, transitioning to IDLE");
+            let new_state = self.transition_from_signing_to_idle(state).await?;
+            return Ok(AggregatorState::Idle(new_state));
+        }
+
         let is_outdated = self
             .runner
             .is_open_message_outdated(
@@ -358,12 +365,12 @@ impl AggregatorRuntime {
             )
             .await?;
 
-        if state.current_time_point.epoch < last_time_point.epoch {
-            // SIGNING > IDLE
-            info!(self.logger, "→ Epoch changed, transitioning to IDLE");
-            let new_state = self.transition_from_signing_to_idle(state).await?;
-            Ok(AggregatorState::Idle(new_state))
-        } else if is_outdated {
+        let ongoing_signing_window_end = state
+            .open_message
+            .compute_signing_window_end(self.config.minimum_signing_window)
+            .filter(|signing_window_end| Utc::now() < *signing_window_end);
+
+        if is_outdated {
             // SIGNING > READY
             info!(
                 self.logger,
@@ -371,6 +378,13 @@ impl AggregatorRuntime {
             );
             let new_state = self.transition_from_signing_to_ready_new_open_message(state).await?;
             Ok(AggregatorState::Ready(new_state))
+        } else if let Some(signing_window_end) = ongoing_signing_window_end {
+            // SIGNING > SIGNING
+            info!(
+                self.logger, " ⋅ Signing window not over yet, waiting…";
+                "signing_window_end" => ?signing_window_end,
+            );
+            Ok(AggregatorState::Signing(state.clone()))
         } else {
             // SIGNING > READY
             let new_state = self.transition_from_signing_to_ready_multisignature(state).await?;
@@ -578,6 +592,7 @@ impl AggregatorRuntime {
 #[cfg(test)]
 mod tests {
     use anyhow::anyhow;
+    use chrono::DateTime;
     use mockall::predicate;
     use std::time::Duration;
 
@@ -603,14 +618,63 @@ mod tests {
         runner: MockAggregatorRunner,
         is_follower: bool,
     ) -> AggregatorRuntime {
-        AggregatorRuntime::new(
-            AggregatorConfig::new(Duration::from_millis(20), is_follower),
+        init_runtime_with_config(
             init_state,
-            Arc::new(runner),
-            TestLogger::stdout(),
+            runner,
+            AggregatorConfig::new(Duration::from_millis(20), is_follower, Duration::ZERO),
         )
         .await
-        .unwrap()
+    }
+
+    async fn init_runtime_with_config(
+        init_state: Option<AggregatorState>,
+        runner: MockAggregatorRunner,
+        config: AggregatorConfig,
+    ) -> AggregatorRuntime {
+        AggregatorRuntime::new(config, init_state, Arc::new(runner), TestLogger::stdout())
+            .await
+            .unwrap()
+    }
+
+    fn signing_state(open_message_created_at: DateTime<Utc>) -> SigningState {
+        SigningState {
+            current_time_point: time_point(Epoch(10), 100),
+            open_message: OpenMessage {
+                created_at: open_message_created_at,
+                ..OpenMessage::dummy()
+            },
+        }
+    }
+
+    /// Run a successful cycle from the given SIGNING state, the time point staying the same.
+    async fn run_successful_signing_cycle(
+        mut runner: MockAggregatorRunner,
+        initial_state: SigningState,
+        is_outdated: bool,
+        minimum_signing_window: Duration,
+    ) -> AggregatorRuntime {
+        configure_get_time_point_from_chain(&mut runner, &initial_state.current_time_point);
+        runner
+            .expect_is_open_message_outdated()
+            .once()
+            .returning(move |_, _| Ok(is_outdated));
+        runner
+            .expect_increment_runtime_cycle_total_since_startup_counter()
+            .once()
+            .returning(|| ());
+        runner
+            .expect_increment_runtime_cycle_success_since_startup_counter()
+            .once()
+            .returning(|| ());
+        let mut runtime = init_runtime_with_config(
+            Some(AggregatorState::Signing(initial_state)),
+            runner,
+            AggregatorConfig::new(Duration::from_millis(20), false, minimum_signing_window),
+        )
+        .await;
+        runtime.cycle().await.unwrap();
+
+        runtime
     }
 
     fn configure_get_time_point_from_chain(
@@ -663,6 +727,8 @@ mod tests {
     }
 
     mod leader {
+        use chrono::TimeDelta;
+
         use super::*;
 
         #[tokio::test]
@@ -1055,6 +1121,44 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn signing_to_idle_on_new_epoch_without_certifying_nor_waiting_for_the_signing_window()
+         {
+            let mut runner = MockAggregatorRunner::new();
+            let initial_state = signing_state(Utc::now());
+            let time_point = initial_state.current_time_point.clone();
+            let new_time_point = TimePoint {
+                epoch: time_point.epoch + 1,
+                ..time_point.clone()
+            };
+            configure_get_time_point_from_chain(&mut runner, &new_time_point);
+            runner.expect_is_open_message_outdated().never();
+            runner.expect_create_certificate().never();
+            runner
+                .expect_increment_runtime_cycle_total_since_startup_counter()
+                .once()
+                .returning(|| ());
+            runner
+                .expect_increment_runtime_cycle_success_since_startup_counter()
+                .once()
+                .returning(|| ());
+
+            let mut runtime = init_runtime_with_config(
+                Some(AggregatorState::Signing(initial_state)),
+                runner,
+                AggregatorConfig::new(Duration::from_millis(20), false, Duration::from_secs(3600)),
+            )
+            .await;
+            runtime.cycle().await.unwrap();
+
+            assert_eq!(
+                AggregatorState::Idle(IdleState {
+                    current_time_point: Some(time_point),
+                }),
+                runtime.state
+            );
+        }
+
+        #[tokio::test]
         async fn signing_changing_open_message_to_ready() {
             let mut runner = MockAggregatorRunner::new();
             let time_point = time_point(Epoch(10), 100);
@@ -1079,6 +1183,59 @@ mod tests {
 
             let mut runtime = init_runtime(Some(initial_state), runner, false).await;
             runtime.cycle().await.unwrap();
+
+            assert_eq!("ready", runtime.state_label());
+        }
+
+        #[tokio::test]
+        async fn signing_outdated_open_message_to_ready_without_certifying_nor_waiting_for_its_signing_window()
+         {
+            let mut runner = MockAggregatorRunner::new();
+            runner.expect_create_certificate().never();
+
+            let runtime = run_successful_signing_cycle(
+                runner,
+                signing_state(Utc::now()),
+                true,
+                Duration::from_secs(3600),
+            )
+            .await;
+
+            assert_eq!("ready", runtime.state_label());
+        }
+
+        #[tokio::test]
+        async fn signing_keep_state_without_certifying_while_signing_window_is_not_over() {
+            let mut runner = MockAggregatorRunner::new();
+            runner.expect_create_certificate().never();
+            let initial_state = signing_state(Utc::now());
+
+            let runtime = run_successful_signing_cycle(
+                runner,
+                initial_state.clone(),
+                false,
+                Duration::from_secs(3600),
+            )
+            .await;
+
+            assert_eq!(AggregatorState::Signing(initial_state), runtime.state);
+        }
+
+        #[tokio::test]
+        async fn signing_certificate_is_created_when_signing_window_is_over() {
+            let mut runner = MockAggregatorRunner::new();
+            runner
+                .expect_create_certificate()
+                .return_once(move |_| Ok(Some(fake_data::certificate("whatever".to_string()))));
+            runner.expect_create_artifact().once().returning(|_, _| Ok(()));
+
+            let runtime = run_successful_signing_cycle(
+                runner,
+                signing_state(Utc::now() - TimeDelta::seconds(120)),
+                false,
+                Duration::from_secs(60),
+            )
+            .await;
 
             assert_eq!("ready", runtime.state_label());
         }

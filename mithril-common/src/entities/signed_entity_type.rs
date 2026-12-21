@@ -144,13 +144,7 @@ impl SignedEntityType {
 
     /// Return the associated open message timeout
     pub fn get_open_message_timeout(&self) -> Option<Duration> {
-        match self {
-            Self::MithrilStakeDistribution(..) => Some(Duration::from_secs(3600)),
-            Self::CardanoStakeDistribution(..) => Some(Duration::from_secs(1800)),
-            Self::CardanoTransactions(..) => Some(Duration::from_secs(600)),
-            Self::CardanoBlocksTransactions(..) => Some(Duration::from_secs(600)),
-            Self::CardanoDatabase(..) => Some(Duration::from_secs(600)),
-        }
+        SignedEntityTypeDiscriminants::from(self).get_open_message_timeout()
     }
 
     pub(crate) fn feed_hash(&self, hasher: &mut Sha256) {
@@ -239,6 +233,17 @@ impl SignedEntityTypeDiscriminants {
     /// Returns a comma-separated list of all accepted signed entity type discriminants.
     pub fn accepted_discriminants() -> String {
         Self::iter_all().map(|d| d.to_string()).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Return the open message timeout of the signed entity types of this discriminant
+    pub fn get_open_message_timeout(&self) -> Option<Duration> {
+        match self {
+            Self::MithrilStakeDistribution => Some(Duration::from_secs(3600)),
+            Self::CardanoStakeDistribution => Some(Duration::from_secs(1800)),
+            Self::CardanoTransactions => Some(Duration::from_secs(600)),
+            Self::CardanoBlocksTransactions => Some(Duration::from_secs(600)),
+            Self::CardanoDatabase => Some(Duration::from_secs(600)),
+        }
     }
 
     /// Get the database value from enum's instance

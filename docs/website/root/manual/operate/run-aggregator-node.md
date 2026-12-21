@@ -284,6 +284,7 @@ The configuration values for the `/opt/mithril/mithril-aggregator.env` file are 
 
   - `BLOCKFROST_PARAMETERS`: Parameters to connect to the Blockfrost API. Used to fetch the ticker and name of the registered stake pools. Example: `{"project_id":"mainnetWuV1ICdtOWfZYfdcxpZ0tsS1N9rVZomQ"}`
   - `SIGNER_IMPORTER_RUN_INTERVAL`: Time interval at which the pools names and ticker in blockfrost will be imported (in minutes, default: `720`).
+  - `MINIMUM_SIGNING_WINDOW_MS`: Minimum time in milliseconds given to the signers to send their signatures before a certificate creation is attempted, counted from the moment the aggregator opens the message to sign (default: `0`, no minimum). The certificate is created at the first runtime cycle after the end of this window, if the quorum is reached. The window plus the `RUN_INTERVAL` must be lower than the open message timeout of each type in `SIGNED_ENTITY_TYPES` (600 seconds for `CardanoTransactions`, `CardanoBlocksTransactions` and `CardanoDatabase`), otherwise the aggregator does not start. It should also stay well below the time between two beacons of the Cardano transactions types (about 20 seconds per block of their signing `step`), otherwise their open messages are replaced before being certified.
 
 - The **Cardano database** configuration values are (only needed if supporting Cardano database certification):
 

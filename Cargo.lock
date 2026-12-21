@@ -4714,7 +4714,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-aggregator"
-version = "0.11.7"
+version = "0.11.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4778,7 +4778,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-aggregator-client"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5047,7 +5047,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-common"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "anyhow",
  "async-trait",
