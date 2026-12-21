@@ -118,6 +118,12 @@ impl CardanoDiscoverer {
             let command_line = NodeCommandLine::parse(&process.args);
             debug!(
                 pid = instance.pid,
+                command_line = %command_line,
+                "Cardano node command line parsed"
+            );
+
+            debug!(
+                pid = instance.pid,
                 block_producer = command_line.is_block_producer(),
                 "Cardano node detected"
             );
