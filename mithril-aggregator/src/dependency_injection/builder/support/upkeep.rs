@@ -4,6 +4,7 @@ use crate::database::repository::SignerRegistrationStore;
 use crate::dependency_injection::{DependenciesBuilder, Result};
 use crate::get_dependency;
 use crate::services::{AggregatorUpkeepService, EpochPruningTask, UpkeepService};
+use crate::tools::CertificatePruner;
 
 impl DependenciesBuilder {
     /// Return a [EpochPruningTask] instance
@@ -16,6 +17,16 @@ impl DependenciesBuilder {
         )))
     }
 
+    /// Return a [EpochPruningTask] instance that prunes the certificates
+    async fn get_certificate_pruning_task(&mut self) -> Result<Arc<dyn EpochPruningTask>> {
+        Ok(Arc::new(CertificatePruner::new(
+            self.get_certificate_repository().await?,
+            self.get_certificate_verifier().await?,
+            self.configuration.certificate_retention_limit(),
+            self.root_logger(),
+        )))
+    }
+
     /// Build the epoch pruning tasks ordered so that they respect foreign key constraints.
     ///
     /// `signer_registration` references `epoch_setting`, so it must be pruned before
@@ -25,11 +36,13 @@ impl DependenciesBuilder {
         let stake_pool_pruning_task = self.get_stake_store().await?;
         let epoch_settings_pruning_task = self.get_epoch_settings_store().await?;
         let signer_registration_pruning_task = self.get_signer_registration_pruning_task().await?;
+        let certificate_pruning_task = self.get_certificate_pruning_task().await?;
 
         let pruning_tasks: Vec<Arc<dyn EpochPruningTask>> = vec![
             stake_pool_pruning_task,
             signer_registration_pruning_task,
             epoch_settings_pruning_task,
+            certificate_pruning_task,
         ];
 
         Ok(pruning_tasks)
@@ -60,11 +73,13 @@ mod tests {
 
     use mithril_common::entities::Epoch;
     use mithril_common::temp_dir_create;
+    use mithril_common::test::builder::CertificateChainBuilder;
     use mithril_common::test::double::fake_data;
 
-    use crate::database::record::SignerRecord;
+    use crate::database::record::{CertificateRecord, SignerRecord};
     use crate::database::test_helper::{
-        insert_epoch_settings, insert_signer_registrations, insert_signers,
+        insert_certificate_records, insert_epoch_settings, insert_signer_registrations,
+        insert_signers,
     };
     use crate::{ExecutionEnvironment, ServeCommandConfiguration};
 
@@ -98,6 +113,16 @@ mod tests {
         insert_epoch_settings(&connection, &[1, 2, 3, 4, 5, 6]).unwrap();
         let signer_registrations = (3..=6).map(|epoch| (Epoch(epoch), signers.clone())).collect();
         insert_signer_registrations(&connection, signer_registrations).unwrap();
+        let certificates = CertificateChainBuilder::new()
+            .with_total_certificates(7)
+            .with_certificates_per_epoch(3)
+            .with_total_signers_per_epoch_processor(&|_| 1)
+            .build()
+            .reversed_chain()
+            .into_iter()
+            .map(|certificate| CertificateRecord::try_from(certificate).unwrap())
+            .collect();
+        insert_certificate_records(&connection, certificates);
 
         let pruning_tasks = builder.build_epoch_pruning_tasks().await.unwrap();
 
