@@ -5,8 +5,7 @@ use async_trait::async_trait;
 use slog::{Logger, info};
 
 use mithril_common::StdResult;
-use mithril_common::certificate_chain::CertificateVerifier;
-use mithril_common::entities::{Certificate, Epoch};
+use mithril_common::entities::Epoch;
 use mithril_common::logging::LoggerExtensions;
 
 use crate::database::repository::{CertificateRepository, PrunedCertificatesSummary};
@@ -16,10 +15,10 @@ use crate::services::EpochPruningTask;
 ///
 /// All the certificates of the reference epoch, and of the `retention` previous epochs, are kept.
 ///
-/// It does not free the disk space: the database must be vacuumed afterward.
+/// It does not free the disk space: the database must be vacuumed afterward, nor does it verify
+/// the certificate chain: the caller must do it afterward.
 pub struct CertificatePruner {
     certificate_repository: Arc<CertificateRepository>,
-    certificate_verifier: Arc<dyn CertificateVerifier>,
     retention: u64,
     logger: Logger,
 }
@@ -28,24 +27,14 @@ impl CertificatePruner {
     /// [CertificatePruner] factory
     pub fn new(
         certificate_repository: Arc<CertificateRepository>,
-        certificate_verifier: Arc<dyn CertificateVerifier>,
         retention: u64,
         logger: Logger,
     ) -> Self {
         Self {
             certificate_repository,
-            certificate_verifier,
             retention,
             logger: logger.new_with_component_name::<Self>(),
         }
-    }
-
-    /// Epoch of the latest certificate in the database, if any.
-    pub async fn latest_certificate_epoch(&self) -> StdResult<Option<Epoch>> {
-        Ok(self
-            .get_latest_certificate()
-            .await?
-            .map(|certificate| certificate.epoch))
     }
 
     /// Count the records that [prune][Self::prune] would remove, without removing them.
@@ -58,7 +47,7 @@ impl CertificatePruner {
             .await
     }
 
-    /// Prune the certificates, then verify the certificate chain from the latest certificate.
+    /// Prune the certificates.
     pub async fn prune(&self, reference_epoch: Epoch) -> StdResult<PrunedCertificatesSummary> {
         info!(
             self.logger, "Pruning certificates";
@@ -70,21 +59,9 @@ impl CertificatePruner {
             .await
             .with_context(|| "Failed to prune the certificates")?;
 
-        info!(self.logger, "Certificates pruned, verifying the certificate chain"; "pruned" => ?pruned);
-        if let Some(latest_certificate) = self.get_latest_certificate().await? {
-            self.certificate_verifier
-                .verify_certificate_chain(latest_certificate)
-                .await
-                .with_context(|| {
-                    "The certificate chain is invalid after pruning, restore the database from its backup"
-                })?;
-        }
+        info!(self.logger, "Certificates pruned"; "pruned" => ?pruned);
 
         Ok(pruned)
-    }
-
-    async fn get_latest_certificate(&self) -> StdResult<Option<Certificate>> {
-        Ok(self.certificate_repository.get_latest_certificates(1).await?.pop())
     }
 }
 
@@ -103,12 +80,9 @@ impl EpochPruningTask for CertificatePruner {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::anyhow;
-
     use crate::database::record::CertificateRecord;
     use crate::database::test_helper::{insert_certificate_records, main_db_connection};
     use crate::test::TestLogger;
-    use crate::test::double::mocks::MockCertificateVerifier;
 
     use super::*;
 
@@ -139,17 +113,8 @@ mod tests {
     fn pruner(
         certificate_repository: Arc<CertificateRepository>,
         retention: u64,
-        configure_verifier: impl FnOnce(&mut MockCertificateVerifier),
     ) -> CertificatePruner {
-        let mut certificate_verifier = MockCertificateVerifier::new();
-        configure_verifier(&mut certificate_verifier);
-
-        CertificatePruner::new(
-            certificate_repository,
-            Arc::new(certificate_verifier),
-            retention,
-            TestLogger::stdout(),
-        )
+        CertificatePruner::new(certificate_repository, retention, TestLogger::stdout())
     }
 
     fn pruned(certificates: u64) -> PrunedCertificatesSummary {
@@ -160,26 +125,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_the_epoch_of_the_latest_certificate() {
-        let repository = repository_with_one_prunable_certificate_per_epoch(&[1, 2, 3]);
-        let pruner = pruner(repository, 3, |_| {});
-
-        assert_eq!(
-            Some(Epoch(3)),
-            pruner.latest_certificate_epoch().await.unwrap()
-        );
-    }
-
-    #[tokio::test]
-    async fn prune_below_the_retention_then_verify_the_chain_from_the_latest_certificate() {
+    async fn prune_below_the_retention() {
         let repository = repository_with_one_prunable_certificate_per_epoch(&[1, 2, 3, 4, 5, 6]);
-        let pruner = pruner(repository, 3, |verifier| {
-            verifier
-                .expect_verify_certificate_chain()
-                .withf(|certificate| certificate.hash == "latest-6")
-                .once()
-                .returning(|_| Ok(()));
-        });
+        let pruner = pruner(repository, 3);
 
         // Epochs 4 to 7 are kept, even if there is no certificate for the epoch 7 yet
         assert_eq!(pruned(3), pruner.prune(Epoch(7)).await.unwrap());
@@ -189,12 +137,7 @@ mod tests {
     #[tokio::test]
     async fn as_an_epoch_pruning_task_prune_below_the_retention_of_the_given_epoch() {
         let repository = repository_with_one_prunable_certificate_per_epoch(&[1, 2, 3, 4, 5, 6]);
-        let pruner = pruner(repository, 3, |verifier| {
-            verifier
-                .expect_verify_certificate_chain()
-                .once()
-                .returning(|_| Ok(()));
-        });
+        let pruner = pruner(repository, 3);
 
         assert_eq!(pruned(3), pruner.count_prunable(Epoch(7)).await.unwrap());
 
@@ -205,51 +148,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn count_prunable_does_not_prune_nor_verify_the_chain() {
+    async fn count_prunable_does_not_prune() {
         let repository = repository_with_one_prunable_certificate_per_epoch(&[1, 2, 3, 4, 5, 6]);
-        let pruner = pruner(repository, 3, |verifier| {
-            verifier.expect_verify_certificate_chain().never();
-        });
+        let pruner = pruner(repository, 3);
 
         assert_eq!(pruned(2), pruner.count_prunable(Epoch(6)).await.unwrap());
         assert_eq!(pruned(2), pruner.count_prunable(Epoch(6)).await.unwrap());
     }
 
     #[tokio::test]
-    async fn prune_fails_if_the_chain_is_invalid() {
-        let repository = repository_with_one_prunable_certificate_per_epoch(&[1]);
-        let pruner = pruner(repository, 3, |verifier| {
-            verifier
-                .expect_verify_certificate_chain()
-                .returning(|_| Err(anyhow!("invalid chain")));
-        });
-
-        let error = pruner.prune(Epoch(1)).await.unwrap_err();
-
-        assert!(
-            error.to_string().contains("restore the database from its backup"),
-            "unexpected error: {error:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn without_certificate_nothing_is_pruned_nor_verified() {
+    async fn without_certificate_nothing_is_pruned() {
         let repository = repository_with_one_prunable_certificate_per_epoch(&[]);
-        let pruner = pruner(repository, 3, |verifier| {
-            verifier.expect_verify_certificate_chain().never();
-        });
+        let pruner = pruner(repository, 3);
 
-        assert_eq!(None, pruner.latest_certificate_epoch().await.unwrap());
         assert_eq!(pruned(0), pruner.prune(Epoch(10)).await.unwrap());
     }
 
     mod with_a_real_certificate_chain {
-        use mithril_common::certificate_chain::MithrilCertificateVerifier;
+        use mithril_common::certificate_chain::{CertificateVerifier, MithrilCertificateVerifier};
         use mithril_common::entities::SignedEntityTypeDiscriminants::{
             CardanoDatabase, CardanoTransactions, MithrilStakeDistribution,
         };
         use mithril_common::entities::{
-            BlockNumber, CertificateSignature, SignedEntityType, SignedEntityTypeDiscriminants,
+            BlockNumber, Certificate, CertificateSignature, SignedEntityType,
+            SignedEntityTypeDiscriminants,
         };
         use mithril_common::test::builder::CertificateChainBuilder;
         use mithril_common::test::double::FakeCircuitVerificationKeyCertifier;
@@ -269,7 +191,11 @@ mod tests {
         /// two `CardanoTransactions`.
         ///
         /// Building a chain is slow, so it is kept as small as possible.
-        fn pruner_with_chain() -> (CertificatePruner, Arc<SqliteConnection>) {
+        fn pruner_with_chain() -> (
+            CertificatePruner,
+            Arc<SqliteConnection>,
+            MithrilCertificateVerifier,
+        ) {
             let fixture = CertificateChainBuilder::new()
                 .with_total_certificates(22)
                 .with_certificates_per_epoch(CERTIFICATES_PER_EPOCH as u64)
@@ -305,21 +231,16 @@ mod tests {
             );
             let connection = Arc::new(connection);
             let repository = Arc::new(CertificateRepository::new(connection.clone()));
-            let certificate_verifier = Arc::new(MithrilCertificateVerifier::new(
+            let certificate_verifier = MithrilCertificateVerifier::new(
                 TestLogger::stdout(),
                 repository.clone(),
                 Arc::new(fixture.genesis_verifier.clone()),
                 #[cfg(feature = "snark")]
                 Arc::new(FakeCircuitVerificationKeyCertifier::that_fails()),
-            ));
-            let pruner = CertificatePruner::new(
-                repository.clone(),
-                certificate_verifier,
-                3,
-                TestLogger::stdout(),
             );
+            let pruner = CertificatePruner::new(repository, 3, TestLogger::stdout());
 
-            (pruner, connection)
+            (pruner, connection, certificate_verifier)
         }
 
         fn certificate_records(connection: &SqliteConnection) -> Vec<CertificateRecord> {
@@ -331,10 +252,17 @@ mod tests {
 
         #[tokio::test]
         async fn prune_a_chain_chained_to_the_master_certificates() {
-            let (pruner, connection) = pruner_with_chain();
+            let (pruner, connection, certificate_verifier) = pruner_with_chain();
 
             // Epochs 4 to 7 are kept, in the epochs 2 and 3 only the first certificate of each type
             assert_eq!(pruned(4), pruner.prune(Epoch(7)).await.unwrap());
+
+            let latest_certificate =
+                Certificate::try_from(certificate_records(&connection).pop().unwrap()).unwrap();
+            certificate_verifier
+                .verify_certificate_chain(latest_certificate)
+                .await
+                .expect("the certificate chain should be valid after pruning");
 
             let records = certificate_records(&connection);
             let remaining: Vec<(u64, SignedEntityTypeDiscriminants)> = records
