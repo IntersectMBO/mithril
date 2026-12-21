@@ -9,8 +9,9 @@ use crate::sqlite::SqliteConnection;
 
 /// Tasks that can be performed by the SqliteCleaner
 ///
-/// Important: For some tasks order matters, Vacuum must be executed before the wal checkpoint else
-/// the database main file will not shrink as the changes are yet to be written to the main file.
+/// Important: For some tasks order matters, Vacuum and IncrementalVacuum must be executed before the
+/// wal checkpoint else the database main file will not shrink as the changes are yet to be written to
+/// the main file.
 #[derive(Eq, PartialEq, Copy, Clone, Ord, PartialOrd)]
 pub enum SqliteCleaningTask {
     /// Reconstruct the database file, repacking it into a minimal amount of disk space.
@@ -19,6 +20,12 @@ pub enum SqliteCleaningTask {
     ///
     /// ⚠ This operation can be very slow on large databases ⚠
     Vacuum,
+    /// Remove all the free pages from the database file, without defragmenting it.
+    ///
+    /// Only has an effect on a database with `auto_vacuum = incremental`.
+    ///
+    /// see: <https://www.sqlite.org/pragma.html#pragma_incremental_vacuum>
+    IncrementalVacuum,
     /// Run a checkpoint to transfer the data from the WAL file to the main db file and truncate
     /// it afterward.
     ///
@@ -46,6 +53,9 @@ impl SqliteCleaningTask {
     pub fn log_message(self: SqliteCleaningTask) -> &'static str {
         match self {
             SqliteCleaningTask::Vacuum => "Running `vacuum` on the SQLite database",
+            SqliteCleaningTask::IncrementalVacuum => {
+                "Running `incremental_vacuum` on the SQLite database"
+            }
             SqliteCleaningTask::WalCheckpointTruncate => {
                 "Running `wal_checkpoint(TRUNCATE)` on the SQLite database"
             }
@@ -87,7 +97,8 @@ impl<'a> SqliteCleaner<'a> {
     ///
     /// **Important** Tasks are deduplicated and reordered based on a [BTreeSet] meaning:
     /// - The order of the variants of the [SqliteCleaningTask] enum is used: [SqliteCleaningTask::Vacuum]
-    ///   will be performed before [SqliteCleaningTask::WalCheckpointTruncate] even if they are given in the reverse order.
+    ///   and [SqliteCleaningTask::IncrementalVacuum] will be performed before
+    ///   [SqliteCleaningTask::WalCheckpointTruncate] even if they are given in the reverse order.
     /// - if the cleaner already had one of the given tasks, the new one will be ignored.
     /// - if a task is twice in the given tasks, only the first occurrence will be kept.
     pub fn with_tasks(mut self, tasks: &[SqliteCleaningTask]) -> Self {
@@ -128,6 +139,9 @@ impl<'a> SqliteCleaner<'a> {
                 SqliteCleaningTask::Vacuum => {
                     self.connection.execute("vacuum")?;
                 }
+                SqliteCleaningTask::IncrementalVacuum => {
+                    self.connection.execute("PRAGMA incremental_vacuum;")?;
+                }
                 SqliteCleaningTask::WalCheckpointTruncate => {
                     self.connection.execute("PRAGMA wal_checkpoint(TRUNCATE);")?;
                 }
@@ -157,7 +171,9 @@ mod tests {
     use mithril_common::current_function;
     use mithril_common::test::TempDir;
 
-    use crate::sqlite::{ConnectionBuilder, ConnectionOptions, SqliteConnection};
+    use crate::sqlite::{
+        ConnectionBuilder, ConnectionExtensions, ConnectionOptions, SqliteConnection,
+    };
 
     use super::*;
 
@@ -273,6 +289,37 @@ mod tests {
         assert!(
             file_size(&db_wal_path) > 0,
             "db wal file should not have been truncated (truncate disabled)"
+        );
+    }
+
+    #[test]
+    fn test_incremental_vacuum() {
+        let db_path = TempDir::create("sqlite_cleaner", current_function!()).join("test.db");
+        let connection = ConnectionBuilder::open_file(&db_path)
+            .with_options(&[ConnectionOptions::EnableWriteAheadLog])
+            .build()
+            .unwrap();
+        connection
+            .execute("pragma auto_vacuum = incremental; vacuum;")
+            .unwrap();
+        add_test_table(&connection);
+        fill_test_table(&connection, 0..10_000);
+        delete_test_rows(&connection, 0..5_000);
+
+        let freelist_count = |connection: &SqliteConnection| -> i64 {
+            connection.query_single_cell("pragma freelist_count", &[]).unwrap()
+        };
+        assert!(freelist_count(&connection) > 0);
+
+        SqliteCleaner::new(&connection)
+            .with_tasks(&[SqliteCleaningTask::IncrementalVacuum])
+            .run()
+            .unwrap();
+
+        assert_eq!(
+            0,
+            freelist_count(&connection),
+            "all free pages should have been released"
         );
     }
 
