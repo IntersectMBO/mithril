@@ -349,5 +349,35 @@ alter table certificate add column ancillary_verifier_data text;
 alter table signer_registration add column proof_of_bound_possession_for_snark text;
         "#,
         ),
+        // Migration 46
+        // Enable incremental `auto_vacuum` on the database so the space freed by the pruning of the
+        // certificates is released by the upkeep with an incremental vacuum.
+        SqlMigration::new(
+            46,
+            r#"
+-- 'pragma auto_vacuum = incremental' can't be applied to an existing database, so we need to
+-- recreate the database by using 'vacuum'.
+pragma auto_vacuum = incremental;
+vacuum;
+        "#,
+        ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use mithril_common::temp_dir_create;
+    use mithril_persistence::sqlite::ConnectionExtensions;
+
+    use crate::database::test_helper::main_db_file_connection;
+
+    #[test]
+    fn main_database_auto_vacuum_is_incremental() {
+        let connection = main_db_file_connection(&temp_dir_create!().join("main.db")).unwrap();
+
+        let auto_vacuum: i64 = connection.query_single_cell("pragma auto_vacuum", &[]).unwrap();
+
+        // 0: none, 1: full, 2: incremental
+        assert_eq!(2, auto_vacuum);
+    }
 }

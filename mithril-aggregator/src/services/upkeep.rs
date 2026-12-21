@@ -3,7 +3,7 @@
 //! This service is responsible for the upkeep of the application.
 //!
 //! It is in charge of the following tasks:
-//! * free up space by executing vacuum and WAL checkpoint on the database
+//! * free up space by executing vacuum, incremental vacuum and WAL checkpoint on the database
 
 use std::sync::Arc;
 
@@ -104,7 +104,10 @@ impl AggregatorUpkeepService {
             info!(db_upkeep_logger, "Cleaning main database");
             SqliteCleaner::new(&main_db_connection)
                 .with_logger(db_upkeep_logger.clone())
-                .with_tasks(&[SqliteCleaningTask::WalCheckpointTruncate])
+                .with_tasks(&[
+                    SqliteCleaningTask::IncrementalVacuum,
+                    SqliteCleaningTask::WalCheckpointTruncate,
+                ])
                 .run()?;
 
             info!(db_upkeep_logger, "Cleaning cardano transactions database");
@@ -261,6 +264,13 @@ mod tests {
                 .len(),
             3,
             "Should have run three times since the three databases have a `WalCheckpointTruncate` cleanup"
+        );
+        assert_eq!(
+            log_inspector
+                .search_logs(SqliteCleaningTask::IncrementalVacuum.log_message())
+                .len(),
+            1,
+            "Should have run once since only the main database has an `IncrementalVacuum` cleanup"
         );
         assert!(
             log_inspector
