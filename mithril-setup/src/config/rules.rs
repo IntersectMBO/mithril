@@ -155,26 +155,17 @@ fn host_port_error(peer: &str) -> Option<String> {
     None
 }
 
-/// Unspecified address and port, standing alone for an empty list of `host:port`
-pub const UNSPECIFIED_HOST_PORT: &str = "0.0.0.0:0";
-
 /// The value is a comma-separated list of `host:port`, e.g. `192.168.1.30:6161,relay.example.com:6161`
 ///
 /// A host is an IPv4 address or a DNS name, a port is between 1 and 65535. There is no
-/// whitespace around the commas. The value can also be [UNSPECIFIED_HOST_PORT] alone, for no
-/// `host:port`.
+/// whitespace around the commas.
 pub fn host_port_list() -> FieldRule {
-    Arc::new(|value| {
-        if value == UNSPECIFIED_HOST_PORT {
-            return Ok(());
-        }
-        match value.split(',').find_map(host_port_error) {
-            None => Ok(()),
-            Some(reason) => Err(format!(
-                "{} is not a comma-separated list of host:port: {reason}",
-                quoted(value)
-            )),
-        }
+    Arc::new(|value| match value.split(',').find_map(host_port_error) {
+        None => Ok(()),
+        Some(reason) => Err(format!(
+            "{} is not a comma-separated list of host:port: {reason}",
+            quoted(value)
+        )),
     })
 }
 
@@ -445,24 +436,6 @@ mod tests {
                 rejection("192.168.1.30:6161,", "'' has no port"),
                 rule("192.168.1.30:6161,")
             );
-        }
-
-        #[test]
-        fn accepts_the_unspecified_host_port_alone() {
-            assert_eq!(Ok(()), host_port_list()("0.0.0.0:0"));
-        }
-
-        #[test]
-        fn rejects_the_unspecified_host_port_among_other_peers() {
-            let rule = host_port_list();
-
-            for value in ["0.0.0.0:0,192.168.1.30:6161", "192.168.1.30:6161,0.0.0.0:0"] {
-                assert_eq!(
-                    rejection(value, "'0' is not a port between 1 and 65535"),
-                    rule(value),
-                    "{value}"
-                );
-            }
         }
 
         #[test]

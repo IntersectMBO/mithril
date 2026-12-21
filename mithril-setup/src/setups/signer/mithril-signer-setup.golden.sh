@@ -78,10 +78,11 @@ readonly DMQ_RELEASES_URL='https://github.com/IntersectMBO/dmq-node/releases/dow
 readonly DMQ_SERVICE='dmq-bp'
 readonly DMQ_MANUAL_URL='https://mithril.network/doc/manual/operate/run-signer-node#set-up-the-dmq-node-beta'
 
-# Variables that must not be empty when the DMQ node is installed
+# Variables that must not be empty when the DMQ node is installed, DMQ_RELAY_PEERS can be empty
+# until the relays are set up: the DMQ node then has no peer
 readonly DMQ_REQUIRED_VARS=(
   DMQ_VERSION DMQ_INSTALL_DIR DMQ_NODE_SOCKET_PATH DMQ_NETWORK_MAGIC NETWORK_MAGIC
-  CARDANO_NODE_SOCKET_PATH CARDANO_SHELLEY_GENESIS_FILE DMQ_HOST_ADDR DMQ_PORT DMQ_RELAY_PEERS
+  CARDANO_NODE_SOCKET_PATH CARDANO_SHELLEY_GENESIS_FILE DMQ_HOST_ADDR DMQ_PORT
 )
 
 # Temporary directory of the downloads, removed on exit
@@ -414,7 +415,7 @@ dmq_check_variables() {
       fail "$name must be a number, not '${!name}'"
     fi
   done
-  if [[ ! "$DMQ_RELAY_PEERS" =~ ^$peer(,$peer)*$ ]]; then
+  if [[ -n "$DMQ_RELAY_PEERS" && ! "$DMQ_RELAY_PEERS" =~ ^$peer(,$peer)*$ ]]; then
     fail "DMQ_RELAY_PEERS must be a comma-separated list of host:port, such as '192.168.1.30:6161', not '$DMQ_RELAY_PEERS'"
   fi
   # A provided binary is checked by running it on this host
@@ -499,12 +500,13 @@ dmq_write_config() {
 }
 
 # T4: topology of the DMQ node: only the DMQ nodes of the relays of the pool, never a public peer
+# Without relay peers, there is no local root
 dmq_write_topology() {
   local path="$DMQ_INSTALL_DIR/topology-bp.json" content
   content="$(jq -n --arg peers "$DMQ_RELAY_PEERS" \
     '{
       bootstrapPeers: [],
-      localRoots: [
+      localRoots: (if $peers == "" then [] else [
         {
           accessPoints: ($peers | split(",") | map(
             capture("^(?<address>.+):(?<port>[0-9]+)$")
@@ -514,7 +516,7 @@ dmq_write_topology() {
           trustable: false,
           valency: 2
         }
-      ],
+      ] end),
       peerSnapshotFile: null,
       publicRoots: [{accessPoints: [], advertise: false}]
     }')"
@@ -563,7 +565,11 @@ dmq_summary() {
   systemctl --no-pager status "$DMQ_SERVICE" || true
   log "Follow the logs of the DMQ node: journalctl -u $DMQ_SERVICE -f"
   log "Left to do, see: $DMQ_MANUAL_URL"
-  log "- set up the DMQ node of each of your relays ($DMQ_RELAY_PEERS)"
+  if [[ -z "$DMQ_RELAY_PEERS" ]]; then
+    log "- set up the DMQ node of each of your relays, set them in DMQ_RELAY_PEERS and run this script again: until then the DMQ node has no peer"
+  else
+    log "- set up the DMQ node of each of your relays ($DMQ_RELAY_PEERS)"
+  fi
   log "- allow the incoming traffic on port $DMQ_PORT of this machine from your relays only"
   log "- declare the DMQ node of your relays as a ledger peer (CIP-155)"
   log "- see more about the DMQ node and its firewall configuration in the Mithril documentation:"

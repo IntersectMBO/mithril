@@ -1,8 +1,8 @@
 //! Configuration values expected by the Mithril signer setup
 
 use crate::rules::{
-    FieldRule, UNSPECIFIED_HOST_PORT, absolute_path, host_port_list, http_url, integer_between,
-    ip_address, json_object, no_whitespace, one_of, valid_path,
+    FieldRule, absolute_path, host_port_list, http_url, integer_between, ip_address, json_object,
+    no_whitespace, one_of, valid_path,
 };
 use crate::schema::{FieldSpec, Presence};
 
@@ -355,10 +355,10 @@ pub fn signer_schema() -> Vec<FieldSpec> {
         FieldSpec {
             key: DMQ_RELAY_PEERS,
             label: "DMQ relay peers",
-            description: "DMQ nodes of the relays of the block producer, by internal address, as comma-separated host:port, e.g. 192.168.1.30:6161",
+            description: "DMQ nodes of the relays of the block producer, by internal address, as comma-separated host:port, e.g. 192.168.1.30:6161, empty when they are not set up yet: the DMQ node then has no peer",
             presence: Presence::Optional,
             rules: vec![host_port_list()],
-            default: Some(UNSPECIFIED_HOST_PORT),
+            default: None,
         },
     ]
 }

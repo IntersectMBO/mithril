@@ -1685,6 +1685,32 @@ mod tests {
         }
 
         #[test]
+        fn the_summary_lists_the_relays_left_to_set_up() {
+            let Some(output) = run(&test_dir!(), "dmq_summary") else {
+                return;
+            };
+
+            assert!(
+                output.contains("set up the DMQ node of each of your relays (192.168.1.30:6161)"),
+                "{output}"
+            );
+        }
+
+        #[test]
+        fn the_summary_asks_to_set_the_relays_when_there_is_none() {
+            let Some(output) = run(&test_dir!(), "DMQ_RELAY_PEERS=''\ndmq_summary") else {
+                return;
+            };
+
+            assert!(
+                output.contains(
+                    "set up the DMQ node of each of your relays, set them in DMQ_RELAY_PEERS and run this script again: until then the DMQ node has no peer"
+                ),
+                "{output}"
+            );
+        }
+
+        #[test]
         fn a_file_is_written_as_the_user_then_installed_through_sudo() {
             let dir = test_dir!();
             let work_dir = dir.join("work");
@@ -1968,6 +1994,25 @@ dmq_write_config"#,
                     output
                 );
             }
+
+            #[test]
+            fn the_topology_has_no_local_root_without_relay_peers() {
+                if !has_jq() {
+                    return;
+                }
+                let dir = test_dir!();
+
+                let Some(output) = run_with_dmq(
+                    &dir,
+                    "DMQ_RELAY_PEERS=''\n\
+                     dmq_write_topology >/dev/null\n\
+                     jq -c '.localRoots' \"$DMQ_INSTALL_DIR/topology-bp.json\"",
+                ) else {
+                    return;
+                };
+
+                assert_eq!("[]\nexit=0\n", output);
+            }
         }
 
         mod services {
@@ -2089,9 +2134,17 @@ dmq_write_config"#,
             }
 
             #[test]
+            fn accept_no_relay_peers() {
+                // The relays may not be set up yet, the DMQ node then has no peer
+                if let Some(output) = check(&test_dir!(), "DMQ_RELAY_PEERS=''") {
+                    assert_eq!("exit=0\n", output);
+                }
+            }
+
+            #[test]
             fn reject_a_missing_value() {
                 let dir = test_dir!();
-                for name in ["DMQ_VERSION", "DMQ_HOST_ADDR", "NETWORK_MAGIC", "DMQ_RELAY_PEERS"] {
+                for name in ["DMQ_VERSION", "DMQ_HOST_ADDR", "NETWORK_MAGIC"] {
                     assert_fails_with(
                         &dir,
                         &format!("{name}=''"),
