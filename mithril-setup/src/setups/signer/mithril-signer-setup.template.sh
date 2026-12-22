@@ -4,7 +4,9 @@
 #
 # The script installs the Mithril signer as the 'mithril-signer' systemd service and the DMQ
 # node of the block producer as the 'dmq-bp' service. It can be run again: it upgrades the
-# binaries, rewrites the services from the values below and restarts them. The values are passed to the signer by its service, see: systemctl cat mithril-signer
+# binaries, rewrites the services from the values below and restarts them. The values of the
+# signer are written in its env file, loaded by its service: mithril-signer.env in the Mithril
+# install directory. Edit the values below, not that file: it is rewritten on each install.
 # To stop and remove the services: ./mithril-signer-setup.sh uninstall
 # To install binaries you provide instead of downloading them: ./mithril-signer-setup.sh --help
 #
@@ -34,7 +36,8 @@ readonly DMQ_MANUAL_URL='https://mithril.network/doc/manual/operate/run-signer-n
 # Temporary directory of the downloads, removed on exit
 WORK_DIR=''
 
-# Files of the DMQ node, rendered before any service is stopped, then written by the install
+# Files of the components, rendered before any service is stopped, then written by the install
+SIGNER_ENV_FILE=''
 DMQ_CONFIG=''
 DMQ_TOPOLOGY=''
 
@@ -162,12 +165,15 @@ copy_provided_binary() {
   chmod 0755 "$target"
 }
 
-# Print an 'Environment="NAME=value"' line of a systemd unit for each given variable that is
-# not empty. In the value, '\' and '"' are escaped since systemd unquotes the line, and '%' is
-# doubled since systemd expands the specifiers. '$' is left as is: systemd does not expand
-# variables in 'Environment='.
-systemd_environment() {
+# Print the content of an env file loaded with 'EnvironmentFile=': a 'NAME="value"' line for
+# each given variable that is not empty. The value is double-quoted, so that systemd keeps its
+# whitespace and does not read a '#' as a comment, with '\', '"', '`' and '$' escaped, so that
+# systemd unescapes them to themselves. '%' is left as is: systemd does not expand the
+# specifiers in the content of an env file.
+env_file() {
   local name value
+  printf '# Written by mithril-signer-setup.sh, rewritten on each install: edit the values at the\n'
+  printf '# top of the script, then run it again\n'
   for name in "$@"; do
     value="${!name:-}"
     if [[ -z "$value" ]]; then
@@ -175,8 +181,9 @@ systemd_environment() {
     fi
     value="${value//\\/\\\\}"
     value="${value//\"/\\\"}"
-    value="${value//%/%%}"
-    printf 'Environment="%s=%s"\n' "$name" "$value"
+    value="${value//\`/\\\`}"
+    value="${value//\$/\\\$}"
+    printf '%s="%s"\n' "$name" "$value"
   done
 }
 
@@ -276,10 +283,26 @@ signer_stop_service() {
   fi
 }
 
-# A3: systemd unit of the signer, holding its configuration, the DMQ values included
+# A3: env file of the signer, its configuration, the DMQ values included, rendered in
+# SIGNER_ENV_FILE
+signer_render_env_file() {
+  SIGNER_ENV_FILE="$(env_file "${SIGNER_ENV_VARS[@]}")"
+}
+
+# A3: write the rendered env file. A previous file with another content (written by hand, as in
+# the manual) is kept as a '.previous' copy, so that the values added to it are not lost.
+signer_write_env_file() {
+  local path="$MITHRIL_INSTALL_DIR/mithril-signer.env"
+  if [[ -e "$path" ]] && { [[ ! -r "$path" ]] || [[ "$(<"$path")" != "$SIGNER_ENV_FILE" ]]; }; then
+    as_root cp -p "$path" "$path.previous"
+    log "Kept the previous env file as $path.previous"
+  fi
+  write_file "$path" "$SIGNER_ENV_FILE"
+  log "Wrote the env file $path"
+}
+
+# A3: systemd unit of the signer, loading its env file
 signer_install_service() {
-  local environment
-  environment="$(systemd_environment "${SIGNER_ENV_VARS[@]}")"
   install_systemd_unit "$SIGNER_SERVICE" "[Unit]
 Description=Mithril signer service
 StartLimitIntervalSec=0
@@ -289,7 +312,7 @@ Type=simple
 Restart=always
 RestartSec=60
 User=$SERVICE_USER
-$environment
+EnvironmentFile=$MITHRIL_INSTALL_DIR/mithril-signer.env
 ExecStart=$MITHRIL_INSTALL_DIR/mithril-signer -vvv
 
 [Install]
@@ -305,11 +328,13 @@ signer_start_service() {
 
 signer_fetch() {
   signer_fetch_binary
+  signer_render_env_file
 }
 
 signer_install() {
   signer_prepare_directories
   signer_install_binary
+  signer_write_env_file
   signer_install_service
 }
 
@@ -320,7 +345,7 @@ signer_start() {
 signer_summary() {
   systemctl --no-pager status "$SIGNER_SERVICE" || true
   log "Follow the logs of the signer: journalctl -u $SIGNER_SERVICE -f"
-  log "Show the configuration of the signer: systemctl cat $SIGNER_SERVICE"
+  log "Show the configuration of the signer: cat $MITHRIL_INSTALL_DIR/mithril-signer.env"
   log "Stop and remove the signer service: $0 uninstall"
 }
 
