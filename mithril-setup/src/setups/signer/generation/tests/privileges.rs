@@ -59,6 +59,49 @@ fn the_status_of_a_service_is_read_without_sudo() {
     );
 }
 
+/// Lines logged by the script in the given output
+fn logs(output: &str) -> Vec<&str> {
+    output
+        .lines()
+        .filter(|line| line.starts_with("[mithril-signer-setup]"))
+        .collect()
+}
+
+#[test]
+fn the_signer_summary_warns_first_without_a_mithril_relay() {
+    let Some(output) = run(&test_dir!(), "RELAY_ENDPOINT=''\nsigner_summary") else {
+        return;
+    };
+
+    assert_eq!(
+        vec![
+            "[mithril-signer-setup] Warning: RELAY_ENDPOINT is empty, so the signer contacts the aggregator directly from this machine",
+            "[mithril-signer-setup] Warning: the production deployment, required on mainnet, goes through a Mithril relay on a Cardano relay: set it up with the manual, set RELAY_ENDPOINT at the top of this script and run it again (not needed for a naive deployment on a test network), see: https://mithril.network/doc/manual/operate/run-signer-node#set-up-the-mithril-relay-node",
+        ],
+        logs(&output)[..2]
+    );
+    assert!(
+        output.starts_with("systemctl --no-pager status mithril-signer\n"),
+        "{output}"
+    );
+}
+
+#[test]
+fn the_signer_summary_names_the_mithril_relay() {
+    let Some(output) = run(
+        &test_dir!(),
+        "RELAY_ENDPOINT='http://192.168.1.50:3132'\nsigner_summary",
+    ) else {
+        return;
+    };
+
+    assert_eq!(
+        "[mithril-signer-setup] The signer reaches the aggregator through the Mithril relay http://192.168.1.50:3132",
+        logs(&output)[0]
+    );
+    assert!(!output.contains("Warning"), "{output}");
+}
+
 #[test]
 fn the_summary_lists_the_relays_and_the_steps_left_to_do() {
     let Some(output) = run(&test_dir!(), "dmq_summary") else {

@@ -31,6 +31,7 @@ SYSTEMD_UNITS_DIR='/etc/systemd/system'
 readonly SIGNER_SERVICE='mithril-signer'
 readonly DMQ_RELEASES_URL='https://github.com/IntersectMBO/dmq-node/releases/download'
 readonly DMQ_SERVICE='dmq-bp'
+readonly SIGNER_RELAY_MANUAL_URL='https://mithril.network/doc/manual/operate/run-signer-node#set-up-the-mithril-relay-node'
 readonly DMQ_MANUAL_URL='https://mithril.network/doc/manual/operate/run-signer-node#set-up-the-dmq-node-beta'
 
 # Temporary directory of the downloads, removed on exit
@@ -342,8 +343,16 @@ signer_start() {
   signer_start_service
 }
 
+# A4: status of the signer, and how it reaches the aggregator: the production deployment,
+# required on mainnet, goes through a Mithril relay
 signer_summary() {
   systemctl --no-pager status "$SIGNER_SERVICE" || true
+  if [[ -z "$RELAY_ENDPOINT" ]]; then
+    log "Warning: RELAY_ENDPOINT is empty, so the signer contacts the aggregator directly from this machine"
+    log "Warning: the production deployment, required on mainnet, goes through a Mithril relay on a Cardano relay: set it up with the manual, set RELAY_ENDPOINT at the top of this script and run it again (not needed for a naive deployment on a test network), see: $SIGNER_RELAY_MANUAL_URL"
+  else
+    log "The signer reaches the aggregator through the Mithril relay $RELAY_ENDPOINT"
+  fi
   log "Follow the logs of the signer: journalctl -u $SIGNER_SERVICE -f"
   log "Show the configuration of the signer: cat $MITHRIL_INSTALL_DIR/mithril-signer.env"
   log "Stop and remove the signer service: $0 uninstall"

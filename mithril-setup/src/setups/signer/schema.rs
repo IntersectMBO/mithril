@@ -204,7 +204,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
         FieldSpec {
             key: RELAY_ENDPOINT,
             label: "Relay endpoint",
-            description: "Endpoint of the Mithril relay sending the signatures to the aggregator",
+            description: "Endpoint of the Mithril relay sending the signatures to the aggregator, required by the production deployment (mandatory on mainnet), empty only for a naive deployment on a test network",
             presence: Presence::Optional,
             rules: endpoint_rules(),
             default: None,
