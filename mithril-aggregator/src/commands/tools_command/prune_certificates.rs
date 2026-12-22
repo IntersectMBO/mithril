@@ -9,7 +9,8 @@ use slog::{Logger, debug};
 use mithril_cli_helper::{register_config_value, register_config_value_option};
 use mithril_common::{
     StdResult,
-    entities::{Epoch, HexEncodedGenesisVerificationKey},
+    certificate_chain::CertificateVerifier,
+    entities::{Certificate, HexEncodedGenesisVerificationKey},
 };
 use mithril_doc::{Documenter, StructDoc};
 use mithril_persistence::sqlite::{
@@ -17,8 +18,8 @@ use mithril_persistence::sqlite::{
 };
 
 use crate::{
-    ConfigurationSource, ExecutionEnvironment, dependency_injection::DependenciesBuilder,
-    tools::CertificatePruner,
+    ConfigurationSource, ExecutionEnvironment, configuration::MINIMUM_EPOCH_RETENTION_LIMIT,
+    dependency_injection::DependenciesBuilder, tools::CertificatePruner,
 };
 
 #[derive(Debug, Clone, Deserialize, Documenter)]
@@ -71,7 +72,11 @@ pub struct PruneCertificatesCommand {
 
     /// Number of epochs, before the epoch of the latest certificate, for which all the
     /// certificates are kept
-    #[clap(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(3..))]
+    #[clap(
+        long,
+        default_value_t = 5,
+        value_parser = clap::value_parser!(u64).range(MINIMUM_EPOCH_RETENTION_LIMIT..)
+    )]
     retention: u64,
 
     /// Only print the number of records that would be pruned, without pruning them
@@ -136,17 +141,19 @@ impl PruneCertificatesCommand {
             .await
             .with_context(|| "Failed to create the certificate verifier")?;
 
-        let pruner = CertificatePruner::new(
-            dependencies_builder.get_certificate_repository().await?,
-            certificate_verifier,
-            self.retention,
-            root_logger.clone(),
-        );
-
-        let Some(reference_epoch) = pruner.latest_certificate_epoch().await? else {
+        let certificate_repository = dependencies_builder.get_certificate_repository().await?;
+        // Never pruned since it is in the reference epoch
+        let Some(latest_certificate) = certificate_repository
+            .get_latest_certificates::<Certificate>(1)
+            .await?
+            .pop()
+        else {
             println!("Nothing to prune: no certificate in the database");
             return Ok(());
         };
+        let reference_epoch = latest_certificate.epoch;
+        let pruner =
+            CertificatePruner::new(certificate_repository, self.retention, root_logger.clone());
         println!(
             "Epoch of the latest certificate: {reference_epoch}, retention: {} epochs",
             self.retention
@@ -161,7 +168,14 @@ impl PruneCertificatesCommand {
 
             Ok(())
         } else {
-            Self::execute_pruning(root_logger, &connection, pruner, reference_epoch).await
+            Self::execute_pruning(
+                root_logger,
+                &connection,
+                pruner,
+                certificate_verifier.as_ref(),
+                latest_certificate,
+            )
+            .await
         }
     }
 
@@ -169,16 +183,28 @@ impl PruneCertificatesCommand {
         root_logger: Logger,
         connection: &SqliteConnection,
         pruner: CertificatePruner,
-        reference_epoch: Epoch,
+        certificate_verifier: &dyn CertificateVerifier,
+        latest_certificate: Certificate,
     ) -> StdResult<()> {
         let size_before = Self::database_size_in_mib(connection)?;
 
-        println!("Pruning the certificates, then verifying the certificate chain");
-        let summary = pruner.prune(reference_epoch).await?;
+        println!("Pruning the certificates");
+        let summary = pruner.prune(latest_certificate.epoch).await?;
         println!(
             "Pruned {} certificates and {} signed entities",
             summary.certificates, summary.signed_entities
         );
+        println!(
+            "Verifying the certificate chain from the latest certificate: {}",
+            latest_certificate.hash
+        );
+        certificate_verifier
+            .verify_certificate_chain(latest_certificate)
+            .await
+            .with_context(|| {
+                "The certificate chain is invalid after pruning, restore the database from its backup"
+            })?;
+        println!("The certificate chain is valid");
 
         println!("Vacuuming the database, this can take a while");
         SqliteCleaner::new(connection)

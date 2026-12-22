@@ -33,6 +33,10 @@ use crate::tools::{
     kubo_rpc_client::KuboRpcCredentials, url_sanitizer::SanitizedUrlWithTrailingSlash,
 };
 
+/// Minimum number of epochs kept by the epoch-based retention limits (the store and certificate
+/// retention limits): a lower configured value is replaced by this one.
+pub const MINIMUM_EPOCH_RETENTION_LIMIT: u64 = 3;
+
 /// Different kinds of execution environments
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 pub enum ExecutionEnvironment {
@@ -201,6 +205,12 @@ pub trait ConfigurationSource {
     /// setting.
     fn store_retention_limit(&self) -> Option<usize> {
         panic!("store_retention_limit is not implemented.");
+    }
+
+    /// Number of epochs, before the current epoch, for which all the certificates are kept by the
+    /// automatic pruning.
+    fn certificate_retention_limit(&self) -> u64 {
+        panic!("certificate_retention_limit is not implemented.");
     }
 
     /// Era reader adapter type
@@ -402,7 +412,12 @@ pub trait ConfigurationSource {
     /// Get the safe epoch retention limit.
     fn safe_epoch_retention_limit(&self) -> Option<u64> {
         self.store_retention_limit()
-            .map(|limit| if limit > 3 { limit as u64 } else { 3 })
+            .map(|limit| (limit as u64).max(MINIMUM_EPOCH_RETENTION_LIMIT))
+    }
+
+    /// Get the safe certificate retention limit.
+    fn safe_certificate_retention_limit(&self) -> u64 {
+        self.certificate_retention_limit().max(MINIMUM_EPOCH_RETENTION_LIMIT)
     }
 
     /// Compute the list of signed entity discriminants that are allowed to be processed.
@@ -612,6 +627,10 @@ pub struct ServeCommandConfiguration {
     /// there can always be at max the number of records specified by this
     /// setting.
     pub store_retention_limit: Option<usize>,
+
+    /// Number of epochs, before the current epoch, for which all the certificates are kept by the
+    /// automatic pruning. A value lower than 3 is replaced by 3.
+    pub certificate_retention_limit: u64,
 
     /// Era reader adapter type
     pub era_reader_adapter_type: EraReaderAdapterType,
@@ -918,6 +937,7 @@ impl ServeCommandConfiguration {
             reset_digests_cache: false,
             disable_digests_cache: false,
             store_retention_limit: None,
+            certificate_retention_limit: 5,
             era_reader_adapter_type: EraReaderAdapterType::Bootstrap,
             era_reader_adapter_params: None,
             protocol_configuration_reader_adapter_config: Some(AdapterConfig::Fake {
@@ -1090,6 +1110,10 @@ impl ConfigurationSource for ServeCommandConfiguration {
         self.store_retention_limit
     }
 
+    fn certificate_retention_limit(&self) -> u64 {
+        self.certificate_retention_limit
+    }
+
     fn era_reader_adapter_type(&self) -> EraReaderAdapterType {
         self.era_reader_adapter_type.clone()
     }
@@ -1259,6 +1283,9 @@ pub struct DefaultConfiguration {
     /// Signer importer run interval default setting
     pub signer_importer_run_interval: u64,
 
+    /// Certificate retention limit default setting
+    pub certificate_retention_limit: u64,
+
     /// If set no error is returned in case of unparsable block and an error log is written instead.
     ///
     /// Will be ignored on (pre)production networks.
@@ -1330,6 +1357,7 @@ impl Default for DefaultConfiguration {
             snapshot_use_cdn_domain: "false".to_string(),
             ipfs_share: 5,
             signer_importer_run_interval: 720,
+            certificate_retention_limit: 5,
             allow_unparsable_block: "false".to_string(),
             cardano_blocks_transactions_prover_cache_pool_size: 10,
             cardano_blocks_transactions_database_connection_pool_size: 10,
@@ -1389,6 +1417,7 @@ impl Source for DefaultConfiguration {
         register_config_value!(result, &namespace, myself.snapshot_use_cdn_domain);
         register_config_value!(result, &namespace, myself.ipfs_share);
         register_config_value!(result, &namespace, myself.signer_importer_run_interval);
+        register_config_value!(result, &namespace, myself.certificate_retention_limit);
         register_config_value!(result, &namespace, myself.allow_unparsable_block);
         register_config_value!(
             result,
@@ -1479,6 +1508,17 @@ mod test {
                 ..ServeCommandConfiguration::new_sample(temp_dir!())
             };
             assert_eq!(configuration.safe_epoch_retention_limit(), Some(3));
+        }
+    }
+
+    #[test]
+    fn safe_certificate_retention_limit_wont_yield_a_value_lower_than_three() {
+        for (limit, expected) in [(0, 3), (3, 3), (4, 4), (10, 10)] {
+            let configuration = ServeCommandConfiguration {
+                certificate_retention_limit: limit,
+                ..ServeCommandConfiguration::new_sample(temp_dir!())
+            };
+            assert_eq!(configuration.safe_certificate_retention_limit(), expected);
         }
     }
 
