@@ -1,0 +1,24 @@
+:::info
+
+The DMQ node setup is currently **beta** and suitable for production use by SPOs.
+
+During the stabilization and ramp-up phase of the DMQ network, signatures are still sent to the leader aggregator (using the DMQ node is harmless).
+
+:::
+
+The DMQ node supports the implementation of a **Decentralized Message Queue** (DMQ) for Mithril. The DMQ protocol allows Mithril signers to exchange signatures in a decentralized manner, enhancing the robustness and scalability of the Mithril networks. Once stabilized and deployed on a majority of SPOs on a Mithril network, the DMQ protocol will allow multiple aggregators to operate simultaneously, improving the overall availability of the Mithril protocol. The DMQ protocol is fully described in the [CIP-0137](https://cips.cardano.org/cip/CIP-0137).
+
+The DMQ node follows the same deployment model as the Mithril signer node and the Cardano node:
+
+- For **production** deployment, the **DMQ node** setup is performed on the **Cardano block producer** machine and on the **Cardano relay** machine
+- For **naive** deployment, the **DMQ node** setup is performed on the **Cardano relay** machine only (for tests only).
+
+:::info
+
+**Which deployment should I use?**
+
+In this section, **production deployment** refers only to the recommended **two-machine deployment model** (Cardano block producer + Cardano relay), not to the maturity of the **DMQ** itself, which is currently in **beta**.
+
+On **testnet**, we recommend the **production** deployment model, but you can use the **naive** deployment for testing purposes only.
+
+:::

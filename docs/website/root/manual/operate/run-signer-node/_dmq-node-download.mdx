@@ -1,0 +1,35 @@
+:::tip
+
+The DMQ node is supported on the `release-mainnet`, `release-preprod` and `pre-release-preview` networks.
+
+You can use these parameters for all the supported networks:
+
+- **DMQ_RELEASE_URL**: `https://github.com/IntersectMBO/dmq-node/releases/download/0.8.0.0/dmq-node-linux.tar.gz`
+
+_These URLs may change in the future; please refer to this page for the latest released version of the DMQ node binary._
+
+:::
+
+To download the latest released version of the DMQ node binary, run the following command:
+
+```bash
+curl --fail -sL -o dmq-node.tar.gz **DMQ_RELEASE_URL**
+```
+
+Then, extract the archive:
+
+```bash
+tar -xzf dmq-node.tar.gz --strip-components=2 result/bin
+```
+
+And test that the binary works:
+
+```bash
+./dmq-node --version
+```
+
+You should see something like:
+
+```bash
+dmq-node version: 0.8.0.0
+```
