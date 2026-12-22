@@ -4714,7 +4714,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-aggregator"
-version = "0.11.8"
+version = "0.11.9"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5223,7 +5223,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-persistence"
-version = "0.2.81"
+version = "0.2.82"
 dependencies = [
  "anyhow",
  "async-trait",
