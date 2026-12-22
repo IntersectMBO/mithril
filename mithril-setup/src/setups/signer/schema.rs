@@ -67,9 +67,6 @@ pub const METRICS_SERVER_IP: &str = "metrics_server_ip";
 /// Key of the signer metrics server port
 pub const METRICS_SERVER_PORT: &str = "metrics_server_port";
 
-/// Key of the installation of the DMQ node beside the block producer
-pub const INSTALL_DMQ: &str = "install_dmq";
-
 /// Key of the version of the DMQ node to install
 pub const DMQ_VERSION: &str = "dmq_version";
 
@@ -174,8 +171,8 @@ pub fn signer_schema() -> Vec<FieldSpec> {
         FieldSpec {
             key: NETWORK_MAGIC,
             label: "Network magic",
-            description: "Magic number of the Cardano network, for the devnet and private networks",
-            presence: Presence::Optional,
+            description: "Magic number of the Cardano network",
+            presence: Presence::Required,
             rules: vec![integer_between(0, u64::MAX)],
             default: None,
         },
@@ -285,22 +282,13 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             rules: vec![integer_between(1, u16::MAX as u64)],
             default: None,
         },
-        // DMQ node
-        // Optional values but `install_dmq`: they are only required when the DMQ node is
-        // installed, which the generated script checks
-        FieldSpec {
-            key: INSTALL_DMQ,
-            label: "Install DMQ node",
-            description: "Whether the setup installs a DMQ node beside the block producer, the signer then publishes its signatures to it: true or false",
-            presence: Presence::Required,
-            rules: vec![one_of(BOOLEAN_VALUES)],
-            default: Some("true"),
-        },
+        // DMQ node, always installed beside the block producer, the signer publishes its
+        // signatures to it
         FieldSpec {
             key: DMQ_VERSION,
             label: "DMQ node version",
             description: "Version of the DMQ node to install, a release of the dmq-node repository such as 0.8.0.0",
-            presence: Presence::Optional,
+            presence: Presence::Required,
             rules: vec![no_whitespace()],
             default: Some("0.8.0.0"),
         },
@@ -308,7 +296,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             key: DMQ_INSTALL_DIR,
             label: "DMQ install directory",
             description: "Directory where the DMQ node binary and its configuration and topology files are installed",
-            presence: Presence::Optional,
+            presence: Presence::Required,
             rules: path_rules(),
             default: Some("/opt/dmq"),
         },
@@ -316,7 +304,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             key: DMQ_NODE_SOCKET_PATH,
             label: "DMQ node socket path",
             description: "Path of the IPC socket of the DMQ node, read by the signer",
-            presence: Presence::Optional,
+            presence: Presence::Required,
             rules: path_rules(),
             default: Some("/dmq/ipc/node.socket"),
         },
@@ -324,7 +312,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             key: DMQ_NETWORK_MAGIC,
             label: "DMQ network magic",
             description: "Magic number of the DMQ network",
-            presence: Presence::Optional,
+            presence: Presence::Required,
             rules: vec![integer_between(0, u64::MAX)],
             default: None,
         },
@@ -332,7 +320,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             key: CARDANO_SHELLEY_GENESIS_FILE,
             label: "Shelley genesis file",
             description: "Path of the Shelley genesis file of the Cardano node, read by the DMQ node",
-            presence: Presence::Optional,
+            presence: Presence::Required,
             rules: path_rules(),
             default: None,
         },
@@ -340,7 +328,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             key: DMQ_HOST_ADDR,
             label: "DMQ host address",
             description: "Internal IP address of the block producer, the DMQ node listens on it",
-            presence: Presence::Optional,
+            presence: Presence::Required,
             rules: vec![ip_address()],
             default: None,
         },
@@ -348,7 +336,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             key: DMQ_PORT,
             label: "DMQ port",
             description: "Listening port of the DMQ node",
-            presence: Presence::Optional,
+            presence: Presence::Required,
             rules: vec![integer_between(1, u16::MAX as u64)],
             default: Some(DEFAULT_DMQ_PORT),
         },
@@ -379,6 +367,7 @@ mod tests {
             (CARDANO_NODE_SOCKET_PATH, "/ipc/node.socket"),
             (DB_DIRECTORY, "/cardano/db"),
             (NETWORK, "preview"),
+            (NETWORK_MAGIC, "2"),
             (KES_SECRET_KEY_PATH, "/cardano/keys/kes.skey"),
             (OPERATIONAL_CERTIFICATE_PATH, "/cardano/keys/node.cert"),
             (
@@ -390,7 +379,16 @@ mod tests {
             (DATA_STORES_DIRECTORY, "/opt/mithril/stores"),
             (RUN_INTERVAL, "60000"),
             (ENABLE_METRICS_SERVER, "true"),
-            (INSTALL_DMQ, "true"),
+            (DMQ_VERSION, "0.8.0.0"),
+            (DMQ_INSTALL_DIR, "/opt/dmq"),
+            (DMQ_NODE_SOCKET_PATH, "/dmq/ipc/node.socket"),
+            (DMQ_NETWORK_MAGIC, "2147483650"),
+            (
+                CARDANO_SHELLEY_GENESIS_FILE,
+                "/cardano/config/shelley-genesis.json",
+            ),
+            (DMQ_HOST_ADDR, "192.168.1.60"),
+            (DMQ_PORT, "6161"),
         ] {
             store.set(key, value, Origin::Guessed);
         }
@@ -435,6 +433,20 @@ mod tests {
                 "{adapter_type}"
             );
         }
+    }
+
+    #[test]
+    fn network_magic_is_required() {
+        let mut store = valid_store();
+        store.unset(NETWORK_MAGIC);
+
+        assert_eq!(
+            Err(vec![FieldError::new(
+                NETWORK_MAGIC,
+                "Network magic is required"
+            )]),
+            check_store(&signer_schema(), &store)
+        );
     }
 
     #[test]
@@ -527,11 +539,17 @@ mod tests {
         }
 
         #[test]
-        fn dmq_install_dir_is_optional() {
-            let store = valid_store();
+        fn dmq_install_dir_is_required() {
+            let mut store = valid_store();
+            store.unset(DMQ_INSTALL_DIR);
 
-            assert_eq!(None, store.get(DMQ_INSTALL_DIR));
-            assert_eq!(Ok(()), check_store(&signer_schema(), &store));
+            assert_eq!(
+                Err(vec![FieldError::new(
+                    DMQ_INSTALL_DIR,
+                    "DMQ install directory is required"
+                )]),
+                check_store(&signer_schema(), &store)
+            );
         }
 
         #[test]
@@ -574,24 +592,14 @@ mod tests {
     mod dmq_node {
         use super::*;
 
-        /// Store with every value of the DMQ node set
+        /// Store with every value of the DMQ node set, the optional relay peers included
         fn dmq_store() -> Store {
             let mut store = valid_store();
-            for (key, value) in [
-                (DMQ_VERSION, "0.8.0.0"),
-                (DMQ_INSTALL_DIR, "/opt/dmq"),
-                (DMQ_NODE_SOCKET_PATH, "/dmq/ipc/node.socket"),
-                (DMQ_NETWORK_MAGIC, "2147483649"),
-                (
-                    CARDANO_SHELLEY_GENESIS_FILE,
-                    "/cardano/config/shelley-genesis.json",
-                ),
-                (DMQ_HOST_ADDR, "192.168.1.60"),
-                (DMQ_PORT, "6161"),
-                (DMQ_RELAY_PEERS, "192.168.1.30:6161,192.168.1.31:6161"),
-            ] {
-                store.set(key, value, Origin::Guessed);
-            }
+            store.set(
+                DMQ_RELAY_PEERS,
+                "192.168.1.30:6161,192.168.1.31:6161",
+                Origin::Guessed,
+            );
             store
         }
 
@@ -599,13 +607,11 @@ mod tests {
         fn defaults_install_the_dmq_node_version_on_its_socket_and_port() {
             assert_eq!(
                 (
-                    default_entry("true"),
                     default_entry("0.8.0.0"),
                     default_entry("/dmq/ipc/node.socket"),
                     default_entry("6161"),
                 ),
                 (
-                    default_value(INSTALL_DMQ),
                     default_value(DMQ_VERSION),
                     default_value(DMQ_NODE_SOCKET_PATH),
                     default_value(DMQ_PORT),
@@ -614,41 +620,38 @@ mod tests {
         }
 
         #[test]
-        fn the_store_stays_valid_with_the_dmq_values_unset() {
+        fn every_dmq_value_but_the_relay_peers_is_required() {
+            for (key, label) in [
+                (DMQ_VERSION, "DMQ node version"),
+                (DMQ_INSTALL_DIR, "DMQ install directory"),
+                (DMQ_NODE_SOCKET_PATH, "DMQ node socket path"),
+                (DMQ_NETWORK_MAGIC, "DMQ network magic"),
+                (CARDANO_SHELLEY_GENESIS_FILE, "Shelley genesis file"),
+                (DMQ_HOST_ADDR, "DMQ host address"),
+                (DMQ_PORT, "DMQ port"),
+            ] {
+                let mut store = valid_store();
+                store.unset(key);
+
+                assert_eq!(
+                    Err(vec![FieldError::new(key, &format!("{label} is required"))]),
+                    check_store(&signer_schema(), &store),
+                    "{key}"
+                );
+            }
+        }
+
+        #[test]
+        fn the_relay_peers_are_optional() {
             let store = valid_store();
 
-            assert_eq!(None, store.get(DMQ_VERSION));
+            assert_eq!(None, store.get(DMQ_RELAY_PEERS));
             assert_eq!(Ok(()), check_store(&signer_schema(), &store));
         }
 
         #[test]
         fn accepts_a_store_with_every_dmq_value_set() {
             assert_eq!(Ok(()), check_store(&signer_schema(), &dmq_store()));
-        }
-
-        #[test]
-        fn install_dmq_is_required_and_a_boolean() {
-            let mut store = valid_store();
-            store.unset(INSTALL_DMQ);
-            assert_eq!(
-                Err(vec![FieldError::new(
-                    INSTALL_DMQ,
-                    "Install DMQ node is required"
-                )]),
-                check_store(&signer_schema(), &store)
-            );
-
-            store.set(INSTALL_DMQ, "false", Origin::User);
-            assert_eq!(Ok(()), check_store(&signer_schema(), &store));
-
-            store.set(INSTALL_DMQ, "yes", Origin::User);
-            assert_eq!(
-                Err(vec![FieldError::new(
-                    INSTALL_DMQ,
-                    "'yes' is not one of: true, false"
-                )]),
-                check_store(&signer_schema(), &store)
-            );
         }
 
         #[test]

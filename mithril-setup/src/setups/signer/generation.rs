@@ -12,10 +12,10 @@ use crate::setups::signer::{
     AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, CARDANO_SHELLEY_GENESIS_FILE,
     DATA_STORES_DIRECTORY, DB_DIRECTORY, DMQ_HOST_ADDR, DMQ_INSTALL_DIR, DMQ_NETWORK_MAGIC,
     DMQ_NODE_SOCKET_PATH, DMQ_PORT, DMQ_RELAY_PEERS, DMQ_VERSION, ENABLE_METRICS_SERVER,
-    ERA_READER_ADAPTER_PARAMS, ERA_READER_ADAPTER_TYPE, INSTALL_DMQ, KES_SECRET_KEY_PATH,
-    METRICS_SERVER_IP, METRICS_SERVER_PORT, MITHRIL_DISTRIBUTION, MITHRIL_INSTALL_DIR, NETWORK,
-    NETWORK_MAGIC, OPERATIONAL_CERTIFICATE_PATH, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
-    RELAY_ENDPOINT, RUN_INTERVAL, SERVICE_USER, STORE_RETENTION_LIMIT, signer_schema,
+    ERA_READER_ADAPTER_PARAMS, ERA_READER_ADAPTER_TYPE, KES_SECRET_KEY_PATH, METRICS_SERVER_IP,
+    METRICS_SERVER_PORT, MITHRIL_DISTRIBUTION, MITHRIL_INSTALL_DIR, NETWORK, NETWORK_MAGIC,
+    OPERATIONAL_CERTIFICATE_PATH, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG, RELAY_ENDPOINT,
+    RUN_INTERVAL, SERVICE_USER, STORE_RETENTION_LIMIT, signer_schema,
 };
 use crate::store::Store;
 
@@ -45,28 +45,17 @@ const SIGNER_ENV_KEYS: &[&str] = &[
     ENABLE_METRICS_SERVER,
     METRICS_SERVER_IP,
     METRICS_SERVER_PORT,
+    DMQ_NODE_SOCKET_PATH,
+    DMQ_NETWORK_MAGIC,
 ];
-
-/// Store keys passed to the signer service only when the DMQ node is installed, as environment
-/// variables named after them
-const SIGNER_DMQ_ENV_KEYS: &[&str] = &[DMQ_NODE_SOCKET_PATH, DMQ_NETWORK_MAGIC];
 
 /// Name of the array of the variables passed to the signer service
 const SIGNER_ENV_VARS: &str = "SIGNER_ENV_VARS";
-
-/// Name of the array of the variables passed to the signer service when the DMQ node is
-/// installed
-const SIGNER_DMQ_ENV_VARS: &str = "SIGNER_DMQ_ENV_VARS";
 
 /// A variable of the generated block
 enum Variable {
     /// The value of a store key, in a variable named after the key
     Key(&'static str),
-
-    /// The value of an optional store key of the DMQ node, in a variable named after the key
-    ///
-    /// The script requires it when the DMQ node is installed, so it is not commented as optional.
-    DmqKey(&'static str),
 
     /// A value fixed by the generator, that the script checks is not empty, see `REQUIRED_VARS`
     Constant {
@@ -128,34 +117,19 @@ const SIGNER_SECTIONS: &[(&str, &[Variable])] = &[
         ],
     ),
     (
-        "DMQ node of the block producer, required when INSTALL_DMQ is true",
+        "DMQ node of the block producer",
         &[
-            // `install_dmq` is rendered with the other components, see [COMPONENTS_SECTION]
-            Variable::DmqKey(DMQ_VERSION),
-            Variable::DmqKey(DMQ_INSTALL_DIR),
-            Variable::DmqKey(DMQ_NODE_SOCKET_PATH),
-            Variable::DmqKey(DMQ_NETWORK_MAGIC),
-            Variable::DmqKey(CARDANO_SHELLEY_GENESIS_FILE),
-            Variable::DmqKey(DMQ_HOST_ADDR),
-            Variable::DmqKey(DMQ_PORT),
-            Variable::DmqKey(DMQ_RELAY_PEERS),
+            Variable::Key(DMQ_VERSION),
+            Variable::Key(DMQ_INSTALL_DIR),
+            Variable::Key(DMQ_NODE_SOCKET_PATH),
+            Variable::Key(DMQ_NETWORK_MAGIC),
+            Variable::Key(CARDANO_SHELLEY_GENESIS_FILE),
+            Variable::Key(DMQ_HOST_ADDR),
+            Variable::Key(DMQ_PORT),
+            Variable::Key(DMQ_RELAY_PEERS),
         ],
     ),
 ];
-
-/// Components installed by the script
-const COMPONENTS_SECTION: (&str, &[Variable]) = (
-    "Components",
-    &[
-        Variable::Constant {
-            name: "INSTALL_SIGNER",
-            value: "true",
-            comment: None,
-            passed_to_signer: false,
-        },
-        Variable::Key(INSTALL_DMQ),
-    ],
-);
 
 /// Name of the shell variable holding the value of a store key
 fn variable_name(key: &str) -> String {
@@ -181,17 +155,9 @@ fn render_signer_setup_script(
     let schema = signer_schema();
     let mut variables = ShellVariables::new();
     let mut signer_env_vars = Vec::new();
-    let mut signer_dmq_env_vars = Vec::new();
     let mut required_vars = Vec::new();
 
-    for (title, section) in SIGNER_SECTIONS.iter().chain([&COMPONENTS_SECTION]) {
-        if *title == COMPONENTS_SECTION.0 {
-            // The variables passed to the signer are all known once its sections are rendered
-            variables
-                .section("Variables passed to the signer service, when not empty")
-                .array(SIGNER_ENV_VARS, &signer_env_vars)
-                .array(SIGNER_DMQ_ENV_VARS, &signer_dmq_env_vars);
-        }
+    for (title, section) in SIGNER_SECTIONS {
         variables.section(title);
 
         for variable in *section {
@@ -219,15 +185,6 @@ fn render_signer_setup_script(
                         signer_env_vars.push(name);
                     }
                 }
-                Variable::DmqKey(key) => {
-                    let spec = field_spec(&schema, key);
-                    let name = variable_name(key);
-                    let value = store.get(key).map(|entry| entry.value.as_str());
-                    variables.variable(&name, value.unwrap_or_default(), Some(spec.label));
-                    if SIGNER_DMQ_ENV_KEYS.contains(key) {
-                        signer_dmq_env_vars.push(name);
-                    }
-                }
                 Variable::Constant {
                     name,
                     value,
@@ -243,6 +200,11 @@ fn render_signer_setup_script(
             }
         }
     }
+    // Last section, right before the static part: the variables passed to the signer are all
+    // known once its sections are rendered
+    variables
+        .section("Variables passed to the signer service, when not empty")
+        .array(SIGNER_ENV_VARS, &signer_env_vars);
 
     let required_vars: Vec<String> = required_vars.iter().map(|name| shell_quote(name)).collect();
     render(
@@ -294,7 +256,6 @@ mod tests {
         SERVICE_USER,
         MITHRIL_DISTRIBUTION,
         MITHRIL_INSTALL_DIR,
-        INSTALL_DMQ,
         DMQ_VERSION,
         DMQ_INSTALL_DIR,
         CARDANO_SHELLEY_GENESIS_FILE,
@@ -308,7 +269,7 @@ mod tests {
         variables
             .iter()
             .filter_map(|variable| match variable {
-                Variable::Key(key) | Variable::DmqKey(key) => Some(*key),
+                Variable::Key(key) => Some(*key),
                 Variable::Constant { .. } => None,
             })
             .collect()
@@ -318,7 +279,7 @@ mod tests {
     const GOLDEN_SCRIPT_PATH: &str = "src/setups/signer/mithril-signer-setup.golden.sh";
 
     /// Store with every value of the signer schema set, but the optional relay endpoint, for a
-    /// block producer installing its DMQ node
+    /// block producer and its DMQ node
     fn full_store() -> Store {
         let mut store = Store::default();
         for (key, value) in [
@@ -350,7 +311,6 @@ mod tests {
             (ENABLE_METRICS_SERVER, "true"),
             (METRICS_SERVER_IP, "0.0.0.0"),
             (METRICS_SERVER_PORT, "9090"),
-            (INSTALL_DMQ, "true"),
             (DMQ_VERSION, "0.8.0.0"),
             (DMQ_INSTALL_DIR, "/opt/dmq"),
             (DMQ_NODE_SOCKET_PATH, "/dmq/ipc/node.socket"),
@@ -365,13 +325,6 @@ mod tests {
         ] {
             store.set(key, value, Origin::Guessed);
         }
-        store
-    }
-
-    /// [full_store] of a signer that does not install the DMQ node
-    fn store_without_dmq() -> Store {
-        let mut store = full_store();
-        store.set(INSTALL_DMQ, "false", Origin::User);
         store
     }
 
@@ -441,40 +394,21 @@ mod tests {
                 .iter()
                 .flat_map(|(_, variables)| keys(variables))
                 .collect();
-            // `install_dmq`, the first key of the DMQ node, is rendered with the components
-            let mut schema_keys: Vec<&str> = signer_schema().iter().map(|spec| spec.key).collect();
-            schema_keys.retain(|key| *key != INSTALL_DMQ);
+            let schema_keys: Vec<&str> = signer_schema().iter().map(|spec| spec.key).collect();
 
             assert_eq!(schema_keys, section_keys);
-            assert_eq!(vec![INSTALL_DMQ], keys(COMPONENTS_SECTION.1));
         }
 
         #[test]
         fn every_key_of_the_signer_schema_is_passed_to_the_signer_or_used_by_the_script() {
             for spec in signer_schema() {
-                let lists = [SIGNER_ENV_KEYS, SIGNER_DMQ_ENV_KEYS, SCRIPT_KEYS];
+                let lists = [SIGNER_ENV_KEYS, SCRIPT_KEYS];
                 assert_eq!(
                     1,
                     lists.iter().filter(|list| list.contains(&spec.key)).count(),
-                    "'{}' must be in exactly one of SIGNER_ENV_KEYS, SIGNER_DMQ_ENV_KEYS and SCRIPT_KEYS",
+                    "'{}' must be in exactly one of SIGNER_ENV_KEYS and SCRIPT_KEYS",
                     spec.key
                 );
-            }
-        }
-
-        #[test]
-        fn the_optional_dmq_keys_are_the_dmq_keys_of_the_sections() {
-            let schema = signer_schema();
-            for (_, variables) in SIGNER_SECTIONS {
-                for variable in *variables {
-                    if let Variable::DmqKey(key) = variable {
-                        assert_eq!(
-                            Presence::Optional,
-                            field_spec(&schema, key).presence,
-                            "'{key}' is required by the script only when the DMQ node is installed"
-                        );
-                    }
-                }
             }
         }
     }
@@ -571,26 +505,35 @@ mod tests {
         }
 
         #[test]
-        fn the_components_follow_the_store() {
-            for install_dmq in ["true", "false"] {
-                let mut store = full_store();
-                store.set(INSTALL_DMQ, install_dmq, Origin::User);
+        fn the_script_has_no_component_switch() {
+            let script = script(&full_store());
 
-                let script = script(&store);
-
-                assert_eq!(
-                    Some("INSTALL_SIGNER='true'"),
-                    assignment(&script, "INSTALL_SIGNER")
-                );
-                assert_eq!(
-                    Some(format!("INSTALL_DMQ='{install_dmq}'").as_str()),
-                    assignment(&script, "INSTALL_DMQ")
-                );
+            for name in ["INSTALL_SIGNER", "INSTALL_DMQ"] {
+                assert_eq!(None, assignment(&script, name), "{name}");
             }
+            assert!(!script.contains("# -- Components"));
         }
 
         #[test]
-        fn the_dmq_values_are_rendered_in_the_order_of_the_schema_with_their_label() {
+        fn the_variables_passed_to_the_signer_are_the_last_section_of_the_generated_block() {
+            let script = script(&full_store());
+
+            let generated: Vec<&str> = script
+                .lines()
+                .take_while(|line| !line.starts_with("# Do not edit below this line"))
+                .filter(|line| !line.is_empty() && !line.starts_with("####"))
+                .collect();
+            assert_eq!(
+                vec![
+                    "# -- Variables passed to the signer service, when not empty",
+                    assignment(&script, SIGNER_ENV_VARS).unwrap(),
+                ],
+                generated[generated.len() - 2..]
+            );
+        }
+
+        #[test]
+        fn the_dmq_values_are_rendered_in_the_order_of_the_schema() {
             let script = script(&full_store());
 
             let dmq_section: Vec<&str> = script
@@ -600,46 +543,59 @@ mod tests {
                 .collect();
             assert_eq!(
                 vec![
-                    "# -- DMQ node of the block producer, required when INSTALL_DMQ is true",
-                    "DMQ_VERSION='0.8.0.0'  # DMQ node version",
-                    "DMQ_INSTALL_DIR='/opt/dmq'  # DMQ install directory",
-                    "DMQ_NODE_SOCKET_PATH='/dmq/ipc/node.socket'  # DMQ node socket path",
-                    "DMQ_NETWORK_MAGIC='2147483649'  # DMQ network magic",
-                    "CARDANO_SHELLEY_GENESIS_FILE='/cardano/config/shelley-genesis.json'  # Shelley genesis file",
-                    "DMQ_HOST_ADDR='192.168.1.60'  # DMQ host address",
-                    "DMQ_PORT='6161'  # DMQ port",
-                    "DMQ_RELAY_PEERS='192.168.1.30:6161'  # DMQ relay peers",
+                    "# -- DMQ node of the block producer",
+                    "DMQ_VERSION='0.8.0.0'",
+                    "DMQ_INSTALL_DIR='/opt/dmq'",
+                    "DMQ_NODE_SOCKET_PATH='/dmq/ipc/node.socket'",
+                    "DMQ_NETWORK_MAGIC='2147483649'",
+                    "CARDANO_SHELLEY_GENESIS_FILE='/cardano/config/shelley-genesis.json'",
+                    "DMQ_HOST_ADDR='192.168.1.60'",
+                    "DMQ_PORT='6161'",
+                    "DMQ_RELAY_PEERS='192.168.1.30:6161'  # optional: DMQ relay peers",
                 ],
                 dmq_section
             );
         }
 
         #[test]
-        fn an_unset_dmq_value_is_rendered_empty_even_when_the_dmq_node_is_installed() {
+        fn fails_when_a_required_dmq_value_is_not_set() {
+            for key in [DMQ_HOST_ADDR, DMQ_NETWORK_MAGIC, NETWORK_MAGIC] {
+                let mut store = full_store();
+                store.unset(key);
+
+                assert_eq!(
+                    Err(GenerationError::MissingRequiredValue {
+                        key: key.to_string()
+                    }),
+                    render_signer_setup_script(&store, GENERATED_BY, generated_at()),
+                    "{key}"
+                );
+            }
+        }
+
+        #[test]
+        fn unset_relay_peers_are_rendered_empty() {
             let mut store = full_store();
-            store.unset(DMQ_HOST_ADDR);
+            store.unset(DMQ_RELAY_PEERS);
 
             let script = script(&store);
 
             assert_eq!(
-                Some("DMQ_HOST_ADDR=''  # DMQ host address"),
-                assignment(&script, "DMQ_HOST_ADDR")
+                Some("DMQ_RELAY_PEERS=''  # optional: DMQ relay peers"),
+                assignment(&script, "DMQ_RELAY_PEERS")
             );
         }
 
         #[test]
-        fn the_dmq_socket_and_magic_are_passed_to_the_signer_only_with_the_dmq_node() {
-            let script = script(&full_store());
+        fn the_dmq_socket_and_magic_are_passed_to_the_signer() {
+            let signer_env_vars = signer_env_vars(&script(&full_store()));
 
-            assert_eq!(
-                vec!["DMQ_NODE_SOCKET_PATH", "DMQ_NETWORK_MAGIC"],
-                array_items(&script, SIGNER_DMQ_ENV_VARS)
-            );
-            let signer_env_vars = signer_env_vars(&script);
-            assert!(
-                signer_env_vars.iter().all(|name| !name.starts_with("DMQ_")),
-                "{signer_env_vars:?}"
-            );
+            for name in ["DMQ_NODE_SOCKET_PATH", "DMQ_NETWORK_MAGIC"] {
+                assert!(
+                    signer_env_vars.contains(&name.to_string()),
+                    "{signer_env_vars:?}"
+                );
+            }
         }
 
         #[test]
@@ -652,23 +608,18 @@ mod tests {
                 "MITHRIL_INSTALL_DIR",
                 "CARDANO_CLI_PATH",
                 "NETWORK",
-                "INSTALL_DMQ",
+                "NETWORK_MAGIC",
+                "DMQ_VERSION",
+                "DMQ_INSTALL_DIR",
+                "DMQ_HOST_ADDR",
             ] {
                 assert!(
                     line.contains(&format!("'{name}'")),
                     "{name} must be required"
                 );
             }
-            assert!(
-                !line.contains("'RELAY_ENDPOINT'"),
-                "RELAY_ENDPOINT is optional"
-            );
-            // Required only when the DMQ node is installed, see `DMQ_REQUIRED_VARS`
-            for name in ["DMQ_INSTALL_DIR", "DMQ_VERSION", "DMQ_HOST_ADDR"] {
-                assert!(
-                    !line.contains(&format!("'{name}'")),
-                    "{name} must not always be required"
-                );
+            for name in ["RELAY_ENDPOINT", "DMQ_RELAY_PEERS"] {
+                assert!(!line.contains(&format!("'{name}'")), "{name} is optional");
             }
         }
 
@@ -1341,28 +1292,6 @@ mod tests {
             }
 
             #[test]
-            fn reject_a_dmq_binary_when_the_dmq_node_is_not_installed() {
-                let paths = TestPaths::new(test_dir!());
-                let dmq = paths.provided_binary("dmq-node", "true");
-
-                let Some(output) = check_locations(
-                    &paths,
-                    &format!(
-                        "INSTALL_DMQ=false\nDMQ_BINARY_LOCATION={}",
-                        shell_quote(&dmq.display().to_string())
-                    ),
-                ) else {
-                    return;
-                };
-
-                assert_eq!(
-                    "[mithril-signer-setup] Error: The DMQ node is not installed: remove \
-                     --dmq-binary-location or set INSTALL_DMQ to true\nexit=1\n",
-                    output
-                );
-            }
-
-            #[test]
             fn the_download_tools_are_required_only_for_a_downloaded_component() {
                 let paths = TestPaths::new(test_dir!());
                 // `jq`, `install` and `systemctl` are found as functions, the download tools,
@@ -1379,10 +1308,6 @@ mod tests {
                         "SIGNER_BINARY_LOCATION=/s",
                         "[mithril-signer-setup] Error: 'curl' is required, but it is not found in \
                          the PATH\nexit=1\n",
-                    ),
-                    (
-                        "SIGNER_BINARY_LOCATION=/s\nDMQ_BINARY_LOCATION=/d\nINSTALL_DMQ=false",
-                        "exit=0\n",
                     ),
                     (
                         "DMQ_BINARY_LOCATION=/d",
@@ -1685,29 +1610,42 @@ mod tests {
         }
 
         #[test]
-        fn the_summary_lists_the_relays_left_to_set_up() {
+        fn the_summary_lists_the_relays_and_the_steps_left_to_do() {
             let Some(output) = run(&test_dir!(), "dmq_summary") else {
                 return;
             };
 
             assert!(
-                output.contains("set up the DMQ node of each of your relays (192.168.1.30:6161)"),
+                output.contains(
+                    "The DMQ node connects to the DMQ nodes of your relays: 192.168.1.30:6161"
+                ),
                 "{output}"
             );
+            assert!(
+                output.contains("- set up the DMQ node of each of your relays (192.168.1.30:6161)"),
+                "{output}"
+            );
+            assert!(!output.contains("Warning"), "{output}");
         }
 
         #[test]
-        fn the_summary_asks_to_set_the_relays_when_there_is_none() {
+        fn the_summary_warns_first_when_the_dmq_node_has_no_peer() {
             let Some(output) = run(&test_dir!(), "DMQ_RELAY_PEERS=''\ndmq_summary") else {
                 return;
             };
 
-            assert!(
-                output.contains(
-                    "set up the DMQ node of each of your relays, set them in DMQ_RELAY_PEERS and run this script again: until then the DMQ node has no peer"
-                ),
-                "{output}"
+            let logs: Vec<&str> = output
+                .lines()
+                .filter(|line| line.starts_with("[mithril-signer-setup]"))
+                .collect();
+            assert_eq!(
+                vec![
+                    "[mithril-signer-setup] Warning: the DMQ node runs without any peer, so the signatures of the signer do not reach the DMQ network (they still reach the aggregator)",
+                    "[mithril-signer-setup] Warning: set up the DMQ node of each of your relays, set them in DMQ_RELAY_PEERS at the top of this script and run it again",
+                ],
+                logs[..2]
             );
+            assert!(!output.contains("connects to"), "{output}");
         }
 
         #[test]
@@ -2056,7 +1994,7 @@ dmq_write_config"#,
             }
 
             #[test]
-            fn the_signer_gets_the_dmq_values_when_the_dmq_node_is_installed() {
+            fn the_signer_gets_the_dmq_values() {
                 let dir = test_dir!();
 
                 let Some(output) =
@@ -2074,24 +2012,6 @@ dmq_write_config"#,
                     ),
                     "{output}"
                 );
-            }
-
-            #[test]
-            fn the_signer_does_not_get_the_dmq_values_when_the_dmq_node_is_not_installed() {
-                let dir = test_dir!();
-
-                let Some(output) = run_with_dmq(
-                    &dir,
-                    &format!("INSTALL_DMQ='false'\n{PRINT_UNITS}\nsigner_install_service"),
-                ) else {
-                    return;
-                };
-
-                assert!(
-                    output.contains("Environment=\"METRICS_SERVER_PORT=9090\"\nExecStart="),
-                    "{output}"
-                );
-                assert!(!output.contains("DMQ_"), "{output}");
             }
         }
 
@@ -2138,20 +2058,6 @@ dmq_write_config"#,
                 // The relays may not be set up yet, the DMQ node then has no peer
                 if let Some(output) = check(&test_dir!(), "DMQ_RELAY_PEERS=''") {
                     assert_eq!("exit=0\n", output);
-                }
-            }
-
-            #[test]
-            fn reject_a_missing_value() {
-                let dir = test_dir!();
-                for name in ["DMQ_VERSION", "DMQ_HOST_ADDR", "NETWORK_MAGIC"] {
-                    assert_fails_with(
-                        &dir,
-                        &format!("{name}=''"),
-                        &format!(
-                            "{name} is required to install the DMQ node: set it at the top of the script, or set INSTALL_DMQ to false"
-                        ),
-                    );
                 }
             }
 
@@ -2211,77 +2117,65 @@ dmq_write_config"#,
                     &dir,
                     "uname() { echo aarch64; }",
                     "The DMQ node is released for x86_64 only, not for aarch64: provide its binary \
-                     with --dmq-binary-location, or set INSTALL_DMQ to false",
+                     with --dmq-binary-location",
                 );
             }
 
             #[test]
-            fn are_run_by_check_variables_only_when_the_dmq_node_is_installed() {
-                let dir = test_dir!();
+            fn are_always_run_by_check_variables() {
                 // The service user of the test store does not exist on the test host
-                let stub_id = "id() { :; }";
-
                 if let Some(output) = run_with_dmq(
-                    &dir,
-                    &format!("{stub_id}\nDMQ_HOST_ADDR=''\ncheck_variables"),
+                    &test_dir!(),
+                    "id() { :; }\nDMQ_PORT='port'\ncheck_variables",
                 ) {
-                    assert!(
-                        output.contains("DMQ_HOST_ADDR is required to install the DMQ node"),
-                        "{output}"
+                    assert_eq!(
+                        "[mithril-signer-setup] Error: DMQ_PORT must be a number, not 'port'\nexit=1\n",
+                        output
                     );
-                    assert!(output.ends_with("exit=1\n"), "{output}");
-                }
-                if let Some(output) = run_with_dmq(
-                    &dir,
-                    &format!("{stub_id}\nINSTALL_DMQ='false'\nDMQ_HOST_ADDR=''\ncheck_variables"),
-                ) {
-                    assert_eq!("exit=0\n", output);
                 }
             }
 
-            #[test]
-            fn pass_for_the_generated_script_that_does_not_install_the_dmq_node() {
-                let script_path = write_script(&test_dir!(), &script(&store_without_dmq()));
-
-                let output = run_sourced(
-                    &script_path,
-                    "id() { :; }\nstatus=0\n( check_variables ) 2>&1 || status=$?\necho \"exit=$status\"",
-                );
-
-                if let Some(output) = output {
-                    assert_eq!("exit=0\n", output);
-                }
-            }
-
-            /// Run `check_variables` on the script generated for the given store, written in the
-            /// given directory, on a x86_64 host where the service user exists
-            fn check_generated_script(dir: &Path, store: &Store) -> Option<String> {
-                let script_path = write_script(dir, &script(store));
+            /// Run `check_variables` on the script generated for [full_store], written in the
+            /// given directory, on a x86_64 host where the service user exists, after the given
+            /// assignments, as if edited at the top of the script
+            fn check_generated_script(dir: &Path, assignments: &str) -> Option<String> {
+                let script_path = write_script(dir, &script(&full_store()));
 
                 run_sourced(
                     &script_path,
-                    "id() { :; }\nuname() { echo x86_64; }\n\
-                     status=0\n( check_variables ) 2>&1 || status=$?\necho \"exit=$status\"",
+                    &format!(
+                        "id() {{ :; }}\nuname() {{ echo x86_64; }}\n{assignments}\n\
+                         status=0\n( check_variables ) 2>&1 || status=$?\necho \"exit=$status\""
+                    ),
                 )
             }
 
             #[test]
-            fn pass_for_the_generated_script_that_installs_the_dmq_node() {
-                if let Some(output) = check_generated_script(&test_dir!(), &full_store()) {
+            fn pass_for_the_generated_script() {
+                if let Some(output) = check_generated_script(&test_dir!(), "") {
                     assert_eq!("exit=0\n", output);
                 }
             }
 
             #[test]
-            fn fail_for_the_generated_script_that_installs_the_dmq_node_without_a_dmq_value() {
-                let mut store = full_store();
-                store.unset(DMQ_HOST_ADDR);
+            fn pass_for_the_generated_script_without_relay_peers() {
+                if let Some(output) = check_generated_script(&test_dir!(), "DMQ_RELAY_PEERS=''") {
+                    assert_eq!("exit=0\n", output);
+                }
+            }
 
-                if let Some(output) = check_generated_script(&test_dir!(), &store) {
-                    assert_eq!(
-                        "[mithril-signer-setup] Error: DMQ_HOST_ADDR is required to install the DMQ node: set it at the top of the script, or set INSTALL_DMQ to false\nexit=1\n",
-                        output
-                    );
+            #[test]
+            fn fail_for_the_generated_script_with_a_dmq_value_emptied() {
+                let dir = test_dir!();
+                for name in ["DMQ_VERSION", "DMQ_HOST_ADDR", "NETWORK_MAGIC"] {
+                    if let Some(output) = check_generated_script(&dir, &format!("{name}=''")) {
+                        assert_eq!(
+                            format!(
+                                "[mithril-signer-setup] Error: {name} is required: set it at the top of the script\nexit=1\n"
+                            ),
+                            output
+                        );
+                    }
                 }
             }
         }
@@ -2407,7 +2301,7 @@ dmq_write_config"#,
 
         #[test]
         fn the_signer_unit_runs_the_signer_as_the_service_user_with_its_environment() {
-            let mut store = store_without_dmq();
+            let mut store = full_store();
             store.unset(METRICS_SERVER_PORT);
             let script_path = write_script(&test_dir!(), &script(&store));
 
@@ -2447,6 +2341,8 @@ dmq_write_config"#,
                         "Environment=\"RUN_INTERVAL=60000\"\n",
                         "Environment=\"ENABLE_METRICS_SERVER=true\"\n",
                         "Environment=\"METRICS_SERVER_IP=0.0.0.0\"\n",
+                        "Environment=\"DMQ_NODE_SOCKET_PATH=/dmq/ipc/node.socket\"\n",
+                        "Environment=\"DMQ_NETWORK_MAGIC=2147483649\"\n",
                         "ExecStart=/opt/mithril/mithril-signer -vvv\n",
                         "\n",
                         "[Install]\n",

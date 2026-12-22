@@ -134,7 +134,7 @@ mod tests {
     use crate::guessing::{CardanoNetwork, SignerGuessedConfig};
     use crate::setups::signer::{
         AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
-        DMQ_INSTALL_DIR, DMQ_NETWORK_MAGIC, DMQ_VERSION, ENABLE_METRICS_SERVER, INSTALL_DMQ,
+        DMQ_HOST_ADDR, DMQ_INSTALL_DIR, DMQ_NETWORK_MAGIC, DMQ_VERSION, ENABLE_METRICS_SERVER,
         METRICS_SERVER_IP, MITHRIL_INSTALL_DIR, NETWORK, NETWORK_MAGIC,
         OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
     };
@@ -225,6 +225,8 @@ mod tests {
             network: Some(CardanoNetwork::Preview),
             kes_key_path: Some(PathBuf::from("/cardano/keys/kes.skey")),
             service_user: Some("cardano".to_string()),
+            shelley_genesis_file: Some(PathBuf::from("/cardano/config/shelley-genesis.json")),
+            host_addr: Some("192.168.1.60".to_string()),
             ..CardanoDiscovery::dummy()
         })
     }
@@ -351,8 +353,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Without a network, there is no DMQ network to install a DMQ node on
-        store.set(INSTALL_DMQ, "false", Origin::Guessed);
         assert_eq!(apply_defaults(&signer_schema(), store), guessed);
         assert_eq!(Vec::<CardanoNetwork>::new(), guesser.guessed_networks());
     }
@@ -406,10 +406,6 @@ mod tests {
             let store = guess_for(&[(NETWORK, "preview")]).await;
 
             assert_eq!(
-                Some(("true".to_string(), Origin::Default)),
-                entry(&store, INSTALL_DMQ)
-            );
-            assert_eq!(
                 Some(("0.9.1.0".to_string(), Origin::Guessed)),
                 entry(&store, DMQ_VERSION)
             );
@@ -434,7 +430,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn guess_does_not_install_dmq_without_network() {
+        async fn guess_leaves_the_dmq_network_magic_to_the_user_on_a_private_network() {
             let store = guess_for(&[(NETWORK, "private")]).await;
 
             assert_eq!(
@@ -442,28 +438,26 @@ mod tests {
                 entry(&store, DMQ_VERSION)
             );
             assert_eq!(None, entry(&store, DMQ_NETWORK_MAGIC));
+            assert_eq!(None, entry(&store, NETWORK_MAGIC));
+        }
+
+        #[tokio::test]
+        async fn guess_keeps_the_dmq_network_magic_set_by_the_user_on_a_private_network() {
+            let store = guess_for(&[(NETWORK_MAGIC, "4"), (DMQ_NETWORK_MAGIC, "42")]).await;
+
             assert_eq!(
-                Some(("false".to_string(), Origin::Guessed)),
-                entry(&store, INSTALL_DMQ)
+                Some(("42".to_string(), Origin::User)),
+                entry(&store, DMQ_NETWORK_MAGIC)
             );
         }
 
         #[tokio::test]
-        async fn guess_keeps_install_dmq_set_by_the_user_on_a_private_network() {
-            let store = guess_for(&[(NETWORK_MAGIC, "4"), (INSTALL_DMQ, "true")]).await;
-
-            assert_eq!(
-                Some(("true".to_string(), Origin::User)),
-                entry(&store, INSTALL_DMQ)
-            );
-        }
-
-        #[tokio::test]
-        async fn guess_keeps_install_dmq_off_for_a_discovered_relay() {
+        async fn guess_leaves_the_dmq_host_address_to_the_user_for_a_discovered_relay() {
             let handler = handler_discovering(|| {
                 Ok(CardanoDiscovery {
                     role: NodeRole::Relay,
                     network: Some(CardanoNetwork::Preview),
+                    host_addr: Some("192.168.1.30".to_string()),
                     ..CardanoDiscovery::dummy()
                 })
             });
@@ -471,9 +465,10 @@ mod tests {
 
             let store = handler.guess(discovered).await.unwrap();
 
+            assert_eq!(None, entry(&store, DMQ_HOST_ADDR));
             assert_eq!(
-                Some(("false".to_string(), Origin::Discovered)),
-                entry(&store, INSTALL_DMQ)
+                Some(("2147483650".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_NETWORK_MAGIC)
             );
         }
 
@@ -495,10 +490,6 @@ mod tests {
                 entry(&store, DMQ_VERSION)
             );
             assert_eq!(None, entry(&store, DMQ_NETWORK_MAGIC));
-            assert_eq!(
-                Some(("false".to_string(), Origin::Guessed)),
-                entry(&store, INSTALL_DMQ)
-            );
 
             // And back to a public network
             let mut store = store;
@@ -506,8 +497,8 @@ mod tests {
             let store = handler.guess(store).await.unwrap();
 
             assert_eq!(
-                Some(("true".to_string(), Origin::Default)),
-                entry(&store, INSTALL_DMQ)
+                Some(("2147483650".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_NETWORK_MAGIC)
             );
         }
     }

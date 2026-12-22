@@ -8,7 +8,7 @@ use crate::guessing::{CardanoNetwork, SignerGuessedConfig};
 use crate::setups::signer::{
     AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, CARDANO_SHELLEY_GENESIS_FILE, DB_DIRECTORY,
     DEFAULT_DMQ_PORT, DMQ_HOST_ADDR, DMQ_NETWORK_MAGIC, DMQ_RELAY_PEERS, DMQ_VERSION,
-    ERA_READER_ADAPTER_PARAMS, ERA_READER_ADAPTER_TYPE, INSTALL_DMQ, KES_SECRET_KEY_PATH, NETWORK,
+    ERA_READER_ADAPTER_PARAMS, ERA_READER_ADAPTER_TYPE, KES_SECRET_KEY_PATH, NETWORK,
     NETWORK_MAGIC, OPERATIONAL_CERTIFICATE_PATH, PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
     RUN_INTERVAL, SERVICE_USER, STORE_RETENTION_LIMIT,
 };
@@ -24,9 +24,8 @@ pub const SIGNER_GUESS_KEYS: [&str; 2] = [NETWORK, NETWORK_MAGIC];
 pub trait SignerStore: Sized {
     /// Store holding the facts discovered about the Cardano node, as [Origin::Discovered] values
     ///
-    /// A fact that was not discovered leaves its key unset. The DMQ node is set up beside a block
-    /// producer only: a relay sets `install_dmq` to `false`, and has no DMQ host address or relay
-    /// peers.
+    /// A fact that was not discovered leaves its key unset. The setup targets the block producer:
+    /// a relay has no DMQ host address or relay peers, the review asks for the host address.
     fn from_discovery(discovery: &CardanoDiscovery) -> Self;
 
     /// Cardano network of the store, read from its network magic, or from its network name when the
@@ -51,16 +50,14 @@ pub trait SignerStore: Sized {
     ///
     /// A guessed value is written only on a key that is unset, already guessed or set to its default,
     /// so that the discovered and user values are kept. A value that can't be guessed unsets a previously guessed
-    /// value, so that a value guessed for another network is not kept.
-    ///
-    /// `install_dmq` is guessed `false` for a network without DMQ network (private).
+    /// value, so that a value guessed for another network is not kept: a network without DMQ
+    /// network (private) leaves the DMQ network magic unset, the review asks for it.
     fn apply_guess(self, guess: &SignerGuessedConfig) -> Self;
 
     /// Store without the values written by [Self::apply_guess] as [Origin::Guessed] values
     ///
     /// Used when no network can be read, so that no value guessed for the previous network is kept.
-    /// The discovered and user values are kept. `install_dmq` is guessed `false`, since there is
-    /// no DMQ network either.
+    /// The discovered and user values are kept.
     fn clear_guess(self) -> Self;
 }
 
@@ -91,9 +88,9 @@ impl SignerStore for Store {
                 (DMQ_HOST_ADDR, dmq_host_addr(discovery)),
                 (DMQ_RELAY_PEERS, dmq_relay_peers(discovery)),
             ],
-            // Naive deployment, beside a relay: the setup installs the DMQ node of a block
-            // producer only
-            NodeRole::Relay => vec![(INSTALL_DMQ, Some("false".to_string()))],
+            // Naive deployment, beside a relay: the setup targets the block producer, the review
+            // asks for the DMQ host address
+            NodeRole::Relay => vec![],
         };
 
         let mut store = Store::default();
@@ -172,12 +169,6 @@ impl SignerStore for Store {
                 DMQ_NETWORK_MAGIC,
                 guess.dmq_network_magic.map(|magic| magic.to_string()),
             ),
-            // A network without DMQ network (private) can't have a DMQ node; otherwise the
-            // key is unset, so that its default applies
-            (
-                INSTALL_DMQ,
-                guess.dmq_network_magic.is_none().then(|| "false".to_string()),
-            ),
         ];
 
         for (key, value) in values {
@@ -198,10 +189,6 @@ impl SignerStore for Store {
             if self.get(key).is_some_and(|entry| entry.origin == Origin::Guessed) {
                 self.unset(key);
             }
-        }
-        // Without a network, there is no DMQ network either
-        if is_replaceable_by_a_guess(&self, INSTALL_DMQ) {
-            self.set(INSTALL_DMQ, "false", Origin::Guessed);
         }
 
         self
@@ -264,14 +251,13 @@ fn magic_is_private(store: &Store) -> bool {
 }
 
 /// Keys of the values written by [SignerStore::apply_guess]
-const GUESSED_KEYS: [&str; 9] = [
+const GUESSED_KEYS: [&str; 8] = [
     AGGREGATOR_ENDPOINT,
     ERA_READER_ADAPTER_TYPE,
     ERA_READER_ADAPTER_PARAMS,
     PROTOCOL_CONFIGURATION_READER_ADAPTER_CONFIG,
     STORE_RETENTION_LIMIT,
     RUN_INTERVAL,
-    INSTALL_DMQ,
     DMQ_VERSION,
     DMQ_NETWORK_MAGIC,
 ];
@@ -394,8 +380,6 @@ mod tests {
                 discovered("192.168.1.30:6161,relay2.example.com:6161"),
                 store.get(DMQ_RELAY_PEERS).cloned()
             );
-            // Left to its default
-            assert_eq!(None, store.get(INSTALL_DMQ));
         }
 
         #[test]
@@ -438,13 +422,12 @@ mod tests {
         }
 
         #[test]
-        fn a_relay_does_not_install_the_dmq_node() {
+        fn a_relay_has_no_dmq_host_address_nor_relay_peers() {
             let store = Store::from_discovery(&CardanoDiscovery {
                 role: NodeRole::Relay,
                 ..block_producer()
             });
 
-            assert_eq!(discovered("false"), store.get(INSTALL_DMQ).cloned());
             assert_eq!(None, store.get(DMQ_HOST_ADDR));
             assert_eq!(None, store.get(DMQ_RELAY_PEERS));
         }
@@ -892,103 +875,11 @@ mod tests {
         assert_eq!(schema_only, store);
     }
 
-    mod install_dmq {
-        use super::*;
-
-        /// Guess for a network without DMQ network (private)
-        fn guess_without_dmq() -> SignerGuessedConfig {
-            SignerGuessedConfig {
-                dmq_version: None,
-                dmq_network_magic: None,
-                ..full_guess()
-            }
-        }
-
-        fn store_with_install_dmq(value: &str, origin: Origin) -> Store {
-            let mut store = Store::default();
-            store.set(INSTALL_DMQ, value, origin);
-            store
-        }
-
-        fn entry(store: &Store) -> Option<(String, Origin)> {
-            store
-                .get(INSTALL_DMQ)
-                .map(|entry| (entry.value.clone(), entry.origin))
-        }
-
-        #[test]
-        fn is_left_to_its_default_for_a_network_with_dmq() {
-            let store = store_with_install_dmq("true", Origin::Default);
-
-            // Unset, so that the default applies again
-            assert_eq!(None, entry(&store.apply_guess(&full_guess())));
-        }
-
-        #[test]
-        fn is_false_for_a_network_without_dmq() {
-            for store in [Store::default(), store_with_install_dmq("true", Origin::Default)] {
-                assert_eq!(
-                    Some(("false".to_string(), Origin::Guessed)),
-                    entry(&store.apply_guess(&guess_without_dmq()))
-                );
-            }
-        }
-
-        #[test]
-        fn goes_back_to_its_default_when_the_network_has_dmq_again() {
-            let private = Store::default().apply_guess(&guess_without_dmq());
-
-            let preview = private.apply_guess(&full_guess());
-
-            assert_eq!(None, entry(&preview));
-        }
-
-        #[test]
-        fn keeps_the_user_and_discovered_values() {
-            for (value, origin) in [
-                ("true", Origin::User),
-                ("false", Origin::User),
-                ("false", Origin::Discovered),
-            ] {
-                for guess in [full_guess(), guess_without_dmq()] {
-                    let store = store_with_install_dmq(value, origin).apply_guess(&guess);
-
-                    assert_eq!(
-                        Some((value.to_string(), origin)),
-                        entry(&store),
-                        "for {value} {origin:?}"
-                    );
-                    assert_eq!(
-                        Some((value.to_string(), origin)),
-                        entry(&store.clear_guess()),
-                        "for {value} {origin:?} after clear_guess"
-                    );
-                }
-            }
-        }
-
-        #[test]
-        fn is_false_without_network() {
-            for store in [
-                Store::default(),
-                store_with_install_dmq("true", Origin::Default),
-                Store::default().apply_guess(&full_guess()),
-            ] {
-                assert_eq!(
-                    Some(("false".to_string(), Origin::Guessed)),
-                    entry(&store.clear_guess())
-                );
-            }
-        }
-    }
-
     #[test]
-    fn clear_guess_unsets_every_value_written_by_apply_guess_but_does_not_install_dmq() {
+    fn clear_guess_unsets_every_value_written_by_apply_guess() {
         let store = Store::default().apply_guess(&full_guess());
 
-        let mut expected = Store::default();
-        expected.set(INSTALL_DMQ, "false", Origin::Guessed);
-        assert_eq!(expected, store.clear_guess());
+        assert_eq!(Store::default(), store.clear_guess());
     }
 
     #[test]
@@ -1000,7 +891,7 @@ mod tests {
             Origin::User,
         );
         store.set(RUN_INTERVAL, "30000", Origin::Discovered);
-        store.set(INSTALL_DMQ, "true", Origin::User);
+        store.set(DMQ_NETWORK_MAGIC, "42", Origin::User);
         let expected = store.clone();
 
         assert_eq!(expected, store.clear_guess());
