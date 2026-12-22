@@ -21,7 +21,7 @@ impl DependenciesBuilder {
     async fn get_certificate_pruning_task(&mut self) -> Result<Arc<dyn EpochPruningTask>> {
         Ok(Arc::new(CertificatePruner::new(
             self.get_certificate_repository().await?,
-            self.configuration.certificate_retention_limit(),
+            self.configuration.safe_certificate_retention_limit(),
             self.root_logger(),
         )))
     }

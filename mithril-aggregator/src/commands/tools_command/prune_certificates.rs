@@ -18,8 +18,8 @@ use mithril_persistence::sqlite::{
 };
 
 use crate::{
-    ConfigurationSource, ExecutionEnvironment, dependency_injection::DependenciesBuilder,
-    tools::CertificatePruner,
+    ConfigurationSource, ExecutionEnvironment, configuration::MINIMUM_EPOCH_RETENTION_LIMIT,
+    dependency_injection::DependenciesBuilder, tools::CertificatePruner,
 };
 
 #[derive(Debug, Clone, Deserialize, Documenter)]
@@ -72,7 +72,11 @@ pub struct PruneCertificatesCommand {
 
     /// Number of epochs, before the epoch of the latest certificate, for which all the
     /// certificates are kept
-    #[clap(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(3..))]
+    #[clap(
+        long,
+        default_value_t = 5,
+        value_parser = clap::value_parser!(u64).range(MINIMUM_EPOCH_RETENTION_LIMIT..)
+    )]
     retention: u64,
 
     /// Only print the number of records that would be pruned, without pruning them

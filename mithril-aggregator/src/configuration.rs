@@ -33,6 +33,10 @@ use crate::tools::{
     kubo_rpc_client::KuboRpcCredentials, url_sanitizer::SanitizedUrlWithTrailingSlash,
 };
 
+/// Minimum number of epochs kept by the epoch-based retention limits (the store and certificate
+/// retention limits): a lower configured value is replaced by this one.
+pub const MINIMUM_EPOCH_RETENTION_LIMIT: u64 = 3;
+
 /// Different kinds of execution environments
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 pub enum ExecutionEnvironment {
@@ -204,7 +208,7 @@ pub trait ConfigurationSource {
     }
 
     /// Number of epochs, before the current epoch, for which all the certificates are kept by the
-    /// automatic pruning (at least 3).
+    /// automatic pruning.
     fn certificate_retention_limit(&self) -> u64 {
         panic!("certificate_retention_limit is not implemented.");
     }
@@ -408,7 +412,12 @@ pub trait ConfigurationSource {
     /// Get the safe epoch retention limit.
     fn safe_epoch_retention_limit(&self) -> Option<u64> {
         self.store_retention_limit()
-            .map(|limit| if limit > 3 { limit as u64 } else { 3 })
+            .map(|limit| (limit as u64).max(MINIMUM_EPOCH_RETENTION_LIMIT))
+    }
+
+    /// Get the safe certificate retention limit.
+    fn safe_certificate_retention_limit(&self) -> u64 {
+        self.certificate_retention_limit().max(MINIMUM_EPOCH_RETENTION_LIMIT)
     }
 
     /// Compute the list of signed entity discriminants that are allowed to be processed.
@@ -1102,7 +1111,7 @@ impl ConfigurationSource for ServeCommandConfiguration {
     }
 
     fn certificate_retention_limit(&self) -> u64 {
-        self.certificate_retention_limit.max(3)
+        self.certificate_retention_limit
     }
 
     fn era_reader_adapter_type(&self) -> EraReaderAdapterType {
@@ -1503,13 +1512,13 @@ mod test {
     }
 
     #[test]
-    fn certificate_retention_limit_wont_yield_a_value_lower_than_three() {
+    fn safe_certificate_retention_limit_wont_yield_a_value_lower_than_three() {
         for (limit, expected) in [(0, 3), (3, 3), (4, 4), (10, 10)] {
             let configuration = ServeCommandConfiguration {
                 certificate_retention_limit: limit,
                 ..ServeCommandConfiguration::new_sample(temp_dir!())
             };
-            assert_eq!(configuration.certificate_retention_limit(), expected);
+            assert_eq!(configuration.safe_certificate_retention_limit(), expected);
         }
     }
 
