@@ -1375,7 +1375,8 @@ mod tests {
                 let Some(output) = run(
                     &paths,
                     &format!(
-                        "SIGNER_BINARY_LOCATION={}\nsigner_install_binary",
+                        "SIGNER_BINARY_LOCATION={}\n\
+                         signer_fetch_binary\nsigner_stop_service\nsigner_install_binary",
                         shell_quote(&signer.display().to_string())
                     ),
                 ) else {
@@ -1419,7 +1420,8 @@ mod tests {
                 let Some(output) = run(
                     &paths,
                     &format!(
-                        "DMQ_BINARY_LOCATION={}\ndmq_install_binary",
+                        "DMQ_BINARY_LOCATION={}\n\
+                         dmq_fetch_binary\ndmq_stop_service\ndmq_install_binary",
                         shell_quote(&dmq.display().to_string())
                     ),
                 ) else {
@@ -1455,13 +1457,13 @@ mod tests {
                 for (assignment, function, message, installed) in [
                     (
                         format!("SIGNER_BINARY_LOCATION={}", signer.display()),
-                        "signer_install_binary",
+                        "signer_fetch_binary",
                         "The provided Mithril signer does not run on this host",
                         paths.mithril_install_dir.join("mithril-signer"),
                     ),
                     (
                         format!("DMQ_BINARY_LOCATION={}", dmq.display()),
-                        "dmq_install_binary",
+                        "dmq_fetch_binary",
                         "The provided DMQ node does not run on this host",
                         paths.dmq_install_dir.join("dmq-node"),
                     ),
@@ -1487,13 +1489,13 @@ mod tests {
 
                 for (function, message, installed) in [
                     (
-                        "signer_install_binary",
+                        "signer_fetch_binary",
                         "Could not download the Mithril signer: you can download or build it \
                          yourself, then provide it with --mithril-signer-binary-location <path>",
                         paths.mithril_install_dir.join("mithril-signer"),
                     ),
                     (
-                        "dmq_install_binary",
+                        "dmq_fetch_binary",
                         "Could not download the DMQ node 0.8.0.0: you can download or build it \
                          yourself, then provide it with --dmq-binary-location <path>",
                         paths.dmq_install_dir.join("dmq-node"),
@@ -1542,6 +1544,182 @@ mod tests {
                 assert!(!output.contains("Downloading"), "{output}");
                 assert!(paths.mithril_install_dir.join("mithril-signer").exists());
                 assert!(paths.dmq_install_dir.join("dmq-node").exists());
+            }
+
+            /// Run `main install` with the given commands first, both services active, the
+            /// Mithril signer and the DMQ node provided by the given binaries
+            fn install_with(
+                paths: &TestPaths,
+                commands: &str,
+                signer: &Path,
+                dmq: &Path,
+            ) -> Option<String> {
+                run(
+                    paths,
+                    &format!(
+                        "SYSTEMD_UNITS_DIR={dir}\n\
+                         jq() {{ echo '{{}}'; }}\n\
+                         chown() {{ :; }}\n\
+                         {commands}\n\
+                         main install --mithril-signer-binary-location {signer} \
+                         --dmq-binary-location {dmq}",
+                        dir = shell_quote(&paths.dir.display().to_string()),
+                        signer = shell_quote(&signer.display().to_string()),
+                        dmq = shell_quote(&dmq.display().to_string()),
+                    ),
+                )
+            }
+
+            /// Assert that the install failed with the given message, before any service was
+            /// stopped or any binary installed, the previous DMQ node kept
+            fn assert_fails_with_the_services_untouched(
+                paths: &TestPaths,
+                output: &str,
+                message: &str,
+            ) {
+                assert!(
+                    output.ends_with(&format!(
+                        "[mithril-signer-setup] Error: {message}\nexit=1\n"
+                    )),
+                    "{output}"
+                );
+                assert!(!output.contains("systemctl stop"), "{output}");
+                assert!(!output.contains("install -m 0755"), "{output}");
+                assert_eq!(
+                    "previous",
+                    std::fs::read_to_string(paths.dmq_install_dir.join("dmq-node")).unwrap()
+                );
+                assert!(!paths.mithril_install_dir.join("mithril-signer").exists());
+            }
+
+            #[test]
+            fn a_failed_signer_leaves_the_running_dmq_node_untouched() {
+                let paths = TestPaths::new(test_dir!());
+                std::fs::write(paths.dmq_install_dir.join("dmq-node"), "previous").unwrap();
+                let dmq = paths.provided_binary("dmq-node", "echo dmq-node version: 0.9.0.0");
+                let signer = paths.provided_binary("mithril-signer", "exit 1");
+
+                let Some(output) = install_with(&paths, "", &signer, &dmq) else {
+                    return;
+                };
+
+                assert_fails_with_the_services_untouched(
+                    &paths,
+                    &output,
+                    "The provided Mithril signer does not run on this host",
+                );
+            }
+
+            #[test]
+            fn a_failed_signer_download_leaves_the_running_dmq_node_untouched() {
+                let paths = TestPaths::new(test_dir!());
+                std::fs::write(paths.dmq_install_dir.join("dmq-node"), "previous").unwrap();
+                let dmq = paths.provided_binary("dmq-node", "echo dmq-node version: 0.9.0.0");
+
+                // `curl` is stubbed to fail by `run`
+                let Some(output) = run(
+                    &paths,
+                    &format!(
+                        "SYSTEMD_UNITS_DIR={dir}\n\
+                         jq() {{ echo '{{}}'; }}\n\
+                         chown() {{ :; }}\n\
+                         main install --dmq-binary-location {dmq}",
+                        dir = shell_quote(&paths.dir.display().to_string()),
+                        dmq = shell_quote(&dmq.display().to_string()),
+                    ),
+                ) else {
+                    return;
+                };
+
+                assert_fails_with_the_services_untouched(
+                    &paths,
+                    &output,
+                    "Could not download the Mithril signer: you can download or build it \
+                     yourself, then provide it with --mithril-signer-binary-location <path>",
+                );
+            }
+
+            #[test]
+            fn a_failed_dmq_node_leaves_the_running_services_untouched() {
+                let paths = TestPaths::new(test_dir!());
+                std::fs::write(paths.dmq_install_dir.join("dmq-node"), "previous").unwrap();
+                let dmq = paths.provided_binary("dmq-node", "exit 1");
+                let signer = paths.provided_binary("mithril-signer", "echo mithril-signer 0.2.999");
+
+                let Some(output) = install_with(&paths, "", &signer, &dmq) else {
+                    return;
+                };
+
+                assert_fails_with_the_services_untouched(
+                    &paths,
+                    &output,
+                    "The provided DMQ node does not run on this host",
+                );
+            }
+
+            #[test]
+            fn a_failed_rendering_of_the_dmq_files_leaves_the_running_services_untouched() {
+                let paths = TestPaths::new(test_dir!());
+                std::fs::write(paths.dmq_install_dir.join("dmq-node"), "previous").unwrap();
+                let dmq = paths.provided_binary("dmq-node", "echo dmq-node version: 0.9.0.0");
+                let signer = paths.provided_binary("mithril-signer", "echo mithril-signer 0.2.999");
+
+                let Some(output) = install_with(&paths, "jq() { return 1; }", &signer, &dmq) else {
+                    return;
+                };
+
+                assert_fails_with_the_services_untouched(
+                    &paths,
+                    &output,
+                    "Could not render the configuration of the DMQ node",
+                );
+            }
+
+            #[test]
+            fn install_checks_every_binary_then_stops_installs_and_starts_the_services() {
+                let paths = TestPaths::new(test_dir!());
+                let dmq = paths.provided_binary("dmq-node", "echo dmq-node version: 0.9.0.0");
+                let signer = paths.provided_binary("mithril-signer", "echo mithril-signer 0.2.999");
+
+                let Some(output) = install_with(&paths, "", &signer, &dmq) else {
+                    return;
+                };
+
+                assert!(output.ends_with("exit=0\n"), "{output}");
+                let steps: Vec<&str> = output
+                    .lines()
+                    .filter_map(|line| {
+                        if line.contains("Version of the provided binary: dmq-node") {
+                            Some("check dmq-node")
+                        } else if line.contains("Version of the provided binary: mithril-signer") {
+                            Some("check mithril-signer")
+                        } else if line.starts_with("sudo systemctl stop ") {
+                            Some(&line["sudo systemctl ".len()..])
+                        } else if line.starts_with("sudo install -m 0755 ") {
+                            line.rsplit('/').next()
+                        } else if line.starts_with("sudo systemctl restart ")
+                            || line == "sudo systemctl daemon-reload"
+                        {
+                            Some(&line["sudo systemctl ".len()..])
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                assert_eq!(
+                    vec![
+                        "check dmq-node",
+                        "check mithril-signer",
+                        "stop mithril-signer",
+                        "stop dmq-bp",
+                        "dmq-node",
+                        "mithril-signer",
+                        "daemon-reload",
+                        "restart dmq-bp",
+                        "restart mithril-signer",
+                    ],
+                    steps
+                );
             }
         }
     }
@@ -1813,7 +1991,7 @@ mod tests {
                 }
                 let dir = test_dir!();
 
-                let Some(output) = run_with_dmq(&dir, "dmq_write_config") else {
+                let Some(output) = run_with_dmq(&dir, "dmq_render_config\ndmq_write_config") else {
                     return;
                 };
 
@@ -1851,6 +2029,7 @@ mod tests {
                 let Some(output) = run_with_dmq(
                     &dir,
                     r#"CARDANO_SHELLEY_GENESIS_FILE='/cardano/my "genesis".json'
+dmq_render_config
 dmq_write_config"#,
                 ) else {
                     return;
@@ -1871,7 +2050,8 @@ dmq_write_config"#,
                 }
                 let dir = test_dir!();
 
-                let Some(output) = run_with_dmq(&dir, "dmq_write_topology") else {
+                let Some(output) = run_with_dmq(&dir, "dmq_render_topology\ndmq_write_topology")
+                else {
                     return;
                 };
 
@@ -1916,6 +2096,7 @@ dmq_write_config"#,
                 let Some(output) = run_with_dmq(
                     &dir,
                     "DMQ_RELAY_PEERS='192.168.1.30:6161,relay2.example.com:6162'\n\
+                     dmq_render_topology\n\
                      dmq_write_topology >/dev/null\n\
                      jq -c '.localRoots' \"$DMQ_INSTALL_DIR/topology-bp.json\"",
                 ) else {
@@ -1943,6 +2124,7 @@ dmq_write_config"#,
                 let Some(output) = run_with_dmq(
                     &dir,
                     "DMQ_RELAY_PEERS=''\n\
+                     dmq_render_topology\n\
                      dmq_write_topology >/dev/null\n\
                      jq -c '.localRoots' \"$DMQ_INSTALL_DIR/topology-bp.json\"",
                 ) else {
@@ -2206,7 +2388,7 @@ dmq_write_config"#,
                 let Some(output) = run_with_dmq(
                     &dir,
                     &format!(
-                        "{}dmq_install_binary",
+                        "{}dmq_fetch_binary\ndmq_stop_service\ndmq_install_binary",
                         release_stubs("echo \"dmq-node version: 0.8.0.0\"")
                     ),
                 ) else {
@@ -2240,7 +2422,7 @@ dmq_write_config"#,
 
                 let Some(output) = run_with_dmq(
                     &dir,
-                    &format!("{}dmq_install_binary", release_stubs("exit 1")),
+                    &format!("{}dmq_fetch_binary", release_stubs("exit 1")),
                 ) else {
                     return;
                 };

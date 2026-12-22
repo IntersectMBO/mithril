@@ -75,6 +75,10 @@ readonly DMQ_MANUAL_URL='https://mithril.network/doc/manual/operate/run-signer-n
 # Temporary directory of the downloads, removed on exit
 WORK_DIR=''
 
+# Files of the DMQ node, rendered before any service is stopped, then written by the install
+DMQ_CONFIG=''
+DMQ_TOPOLOGY=''
+
 # Command of the run, and the binaries provided with its options, downloaded when empty
 COMMAND=''
 SIGNER_BINARY_LOCATION=''
@@ -278,9 +282,9 @@ signer_verify_binary() {
   fi
 }
 
-# A1: download the binary with the Mithril installer, or copy the provided one, verify it, then
-# replace the installed one
-signer_install_binary() {
+# A1: download the binary with the Mithril installer, or copy the provided one, in the work
+# directory, then verify it; nothing on the system changes
+signer_fetch_binary() {
   local download_dir="$WORK_DIR/mithril-signer" origin
   if [[ -n "$SIGNER_BINARY_LOCATION" ]]; then
     origin='provided'
@@ -298,13 +302,19 @@ signer_install_binary() {
     fi
   fi
   signer_verify_binary "$download_dir/mithril-signer" "$origin"
+}
 
+# A1: replace the installed binary by the fetched one, the service being stopped
+signer_install_binary() {
+  as_root install -m 0755 "$WORK_DIR/mithril-signer/mithril-signer" "$MITHRIL_INSTALL_DIR/mithril-signer"
+  log "Installed $MITHRIL_INSTALL_DIR/mithril-signer"
+}
+
+signer_stop_service() {
   if systemctl is-active --quiet "$SIGNER_SERVICE"; then
     log "Stopping the service $SIGNER_SERVICE"
     as_root systemctl stop "$SIGNER_SERVICE"
   fi
-  as_root install -m 0755 "$download_dir/mithril-signer" "$MITHRIL_INSTALL_DIR/mithril-signer"
-  log "Installed $MITHRIL_INSTALL_DIR/mithril-signer"
 }
 
 # A3: systemd unit of the signer, holding its configuration, the DMQ values included
@@ -332,6 +342,10 @@ signer_start_service() {
   log "Starting the service $SIGNER_SERVICE"
   as_root systemctl enable "$SIGNER_SERVICE"
   as_root systemctl restart "$SIGNER_SERVICE"
+}
+
+signer_fetch() {
+  signer_fetch_binary
 }
 
 signer_install() {
@@ -399,9 +413,9 @@ dmq_verify_binary() {
   log "Version of the $origin binary: $version"
 }
 
-# T2: download the release of the DMQ node, or copy the provided binary, verify it, then replace
-# the installed one
-dmq_install_binary() {
+# T2: download the release of the DMQ node, or copy the provided binary, in the work directory,
+# then verify it; nothing on the system changes
+dmq_fetch_binary() {
   local download_dir="$WORK_DIR/dmq-node" origin
   local url="$DMQ_RELEASES_URL/$DMQ_VERSION/dmq-node-linux.tar.gz"
   if [[ -n "$DMQ_BINARY_LOCATION" ]]; then
@@ -421,19 +435,26 @@ dmq_install_binary() {
     fi
   fi
   dmq_verify_binary "$download_dir/dmq-node" "$origin"
+}
 
+# T2: replace the installed binary by the fetched one, the service being stopped
+dmq_install_binary() {
+  as_root install -m 0755 "$WORK_DIR/dmq-node/dmq-node" "$DMQ_INSTALL_DIR/dmq-node"
+  log "Installed $DMQ_INSTALL_DIR/dmq-node"
+}
+
+dmq_stop_service() {
   if systemctl is-active --quiet "$DMQ_SERVICE"; then
     log "Stopping the service $DMQ_SERVICE"
     as_root systemctl stop "$DMQ_SERVICE"
   fi
-  as_root install -m 0755 "$download_dir/dmq-node" "$DMQ_INSTALL_DIR/dmq-node"
-  log "Installed $DMQ_INSTALL_DIR/dmq-node"
 }
 
-# T3: configuration of the DMQ node, the one of the manual for a block producer
-dmq_write_config() {
-  local path="$DMQ_INSTALL_DIR/config-bp.json" content
-  content="$(jq -n \
+# T3: configuration of the DMQ node, the one of the manual for a block producer, rendered in
+# DMQ_CONFIG
+dmq_render_config() {
+  # `set -e` does not apply in a condition: the failure is checked
+  if ! DMQ_CONFIG="$(jq -n \
     --argjson network_magic "$DMQ_NETWORK_MAGIC" \
     --argjson cardano_network_magic "$NETWORK_MAGIC" \
     --arg cardano_node_socket "$CARDANO_NODE_SOCKET_PATH" \
@@ -451,16 +472,22 @@ dmq_write_config() {
           severity: "Info"
         }
       }
-    }')"
-  write_file "$path" "$content"
+    }')"; then
+    fail "Could not render the configuration of the DMQ node"
+  fi
+}
+
+# T3: write the rendered configuration
+dmq_write_config() {
+  local path="$DMQ_INSTALL_DIR/config-bp.json"
+  write_file "$path" "$DMQ_CONFIG"
   log "Wrote the configuration $path"
 }
 
-# T4: topology of the DMQ node: only the DMQ nodes of the relays of the pool, never a public peer
-# Without relay peers, there is no local root
-dmq_write_topology() {
-  local path="$DMQ_INSTALL_DIR/topology-bp.json" content
-  content="$(jq -n --arg peers "$DMQ_RELAY_PEERS" \
+# T4: topology of the DMQ node: only the DMQ nodes of the relays of the pool, never a public peer,
+# rendered in DMQ_TOPOLOGY. Without relay peers, there is no local root
+dmq_render_topology() {
+  if ! DMQ_TOPOLOGY="$(jq -n --arg peers "$DMQ_RELAY_PEERS" \
     '{
       bootstrapPeers: [],
       localRoots: (if $peers == "" then [] else [
@@ -476,8 +503,15 @@ dmq_write_topology() {
       ] end),
       peerSnapshotFile: null,
       publicRoots: [{accessPoints: [], advertise: false}]
-    }')"
-  write_file "$path" "$content"
+    }')"; then
+    fail "Could not render the topology of the DMQ node"
+  fi
+}
+
+# T4: write the rendered topology
+dmq_write_topology() {
+  local path="$DMQ_INSTALL_DIR/topology-bp.json"
+  write_file "$path" "$DMQ_TOPOLOGY"
   log "Wrote the topology $path"
 }
 
@@ -503,6 +537,12 @@ dmq_start_service() {
   log "Starting the service $DMQ_SERVICE"
   as_root systemctl enable "$DMQ_SERVICE"
   as_root systemctl restart "$DMQ_SERVICE"
+}
+
+dmq_fetch() {
+  dmq_fetch_binary
+  dmq_render_config
+  dmq_render_topology
 }
 
 dmq_install() {
@@ -637,8 +677,14 @@ install_components() {
   WORK_DIR="$(mktemp -d)"
   trap cleanup EXIT
 
-  # Every component is installed before any is started, then they are started in dependency
-  # order: the signer sends its signatures through the DMQ node
+  # Every binary is fetched and checked, and every file rendered, before any service is stopped:
+  # a failed download or check leaves the running services untouched
+  dmq_fetch
+  signer_fetch
+  # Every component is installed before any is started. The services are stopped, then started,
+  # in dependency order: the signer sends its signatures through the DMQ node
+  signer_stop_service
+  dmq_stop_service
   dmq_install
   signer_install
   as_root systemctl daemon-reload
