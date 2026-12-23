@@ -341,7 +341,7 @@ jobs:
         mode: ["std"]
         era: ${{ fromJSON(needs.build-ubuntu.outputs.eras) }}
         next_era: [""]
-        cardano_node_version: ["11.0.1", "11.1.3", "11.2.4"]
+        cardano_node_version: ["11.0.1", "11.1.3", "11.2.4", "11.3.0"]
         hard_fork_latest_era_at_epoch: [0]
         run_id: ["#1"]
         extra_args:

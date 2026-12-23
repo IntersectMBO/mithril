@@ -21,6 +21,8 @@ As a minor extension, we have adopted a slightly different versioning convention
 
 - Support for `Cardano node` `11.2.4` in the signer, aggregator and client.
 
+- Preliminary support for upcoming `Cardano node` `11.3` in the signer, aggregator and client.
+
 - New `tools prune-certificates` command in the Mithril aggregator to prune the old certificates, and their signed entities, from its database, and reduce its size.
 - Automatic pruning of the old certificates, and their signed entities, by the Mithril aggregator at startup and at each new epoch (`certificate_retention_limit` parameter, `5` epochs by default), with an incremental vacuum of its database.
   - **Warning**: the first start after the upgrade can take a long time on a large database, as the aggregator database is entirely rebuilt to enable the incremental vacuum.
