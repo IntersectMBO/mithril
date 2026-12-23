@@ -6,7 +6,7 @@ set -e
 usage() {
   echo "Install or upgrade a Mithril node"
   echo "Usage: $0 [-c node] [-v version] [-d distribution] [-p path]"
-  echo "  -c node          : Mithril node to install or upgrade (mithril-signer, mithril-aggregator, mithril-client)"
+  echo "  -c node          : Mithril node to install or upgrade (mithril-signer, mithril-aggregator, mithril-client, mithril-setup)"
   echo "  -d distribution  : Distribution to upgrade to (latest, unstable or distribution version e.g '2445.0')"
   echo "  -p path          : Path to install the component"
   echo "Environment variables:"
@@ -145,7 +145,7 @@ if [ ! -w "$INSTALL_PATH" ]; then
 fi
 
 # Validate node
-if [ "$NODE" != "mithril-signer" ] && [ "$NODE" != "mithril-aggregator" ] && [ "$NODE" != "mithril-client" ]; then
+if [ "$NODE" != "mithril-signer" ] && [ "$NODE" != "mithril-aggregator" ] && [ "$NODE" != "mithril-client" ] && [ "$NODE" != "mithril-setup" ]; then
   echo "Invalid node: $NODE"
   usage
 fi
