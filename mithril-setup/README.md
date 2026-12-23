@@ -19,8 +19,6 @@ mithril-setup --unstable signer
 
 The command prefills the configuration values of the signer, lets you review and edit them, then generates the setup script and shows the command to run it.
 
-:construction: For now the values are hardcoded and the setup script is not generated.
-
 ### Review screen
 
 The values are listed in a table:
@@ -67,3 +65,8 @@ When the values are valid, the setup script is generated and the result screen s
 `Exit` (`Enter`, `Esc` or `Ctrl+C`) closes the screen and prints the command in the terminal.
 
 When the script can't be generated, the command ends with the error.
+
+## Documentation recordings
+
+The GIF and screenshots of the `signer` command in the documentation are recorded with the scripts of the [`doc-gif-scripts`](./doc-gif-scripts/README.md) folder.
+When a change to the command alters its screens, update the fake node and the `.tape` scripts if needed, then record them again.

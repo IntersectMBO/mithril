@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Prepares a fake Cardano block producer for the recordings of `mithril-setup signer`.
 # With --without-node, the machine is prepared but no Cardano node runs.
+# Meant to run in the VHS Docker container only: it creates the `cardano` user
+# and writes to `/cardano` and `/opt/cardano`.
 set -euo pipefail
 
 FAKE_NODE_DIR="$(dirname "$(readlink -f "$0")")"
