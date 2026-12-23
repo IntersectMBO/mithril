@@ -3,8 +3,13 @@ sidebar_position: 1
 ---
 
 import DocCardList from "@theme/DocCardList";
+import LegacyAnchorRedirect from "@site/src/components/LegacyAnchorRedirect";
 
 # Run a Mithril signer node
+
+{/* Sections of the former single page linked by the blog posts */}
+
+<LegacyAnchorRedirect anchors={{ "set-up-the-service": "setup#set-up-the-service", "set-up-the-dmq-node-beta": "setup#set-up-the-dmq-node-beta" }} />
 
 This section guides you through running a Mithril signer beside your Cardano stake pool.
 Read how the Mithril signer is deployed and how it uses your keys, then follow the pages listed in [Set up your Mithril signer](#set-up-your-mithril-signer).
