@@ -9,8 +9,8 @@ The [VHS](https://github.com/charmbracelet/vhs) tapes of this folder record the 
 
 The tapes run in the VHS Docker image, on a fake Cardano block producer:
 
-- `fake-node/fake-cardano-node.c` is a program that only waits: it runs as `cardano-node`, so that `mithril-setup` discovers its command line
 - `fake-node/prepare-block-producer.sh` creates the `cardano` user and the files of the node under `/cardano` (configuration, dummy keys and socket), then starts the fake node as the `cardano` user (with `--without-node`, the node is not started)
+- the fake node is a copy of `bash` that only waits: it runs as `cardano-node`, so that `mithril-setup` discovers its command line
 - `fake-node/config/` holds the configuration of the node on the `preview` network, with two relays in its topology.
 
 ## Record the tapes
@@ -21,11 +21,10 @@ The tapes run in the VHS Docker image, on a fake Cardano block producer:
    cd mithril-setup
    ```
 
-2. Build `mithril-setup` and the fake Cardano node (`gcc` needs the static C library, from the `build-essential` package on Debian and Ubuntu):
+2. Build `mithril-setup`:
 
    ```bash
    cargo build
-   gcc -static -O2 -o doc-gif-scripts/fake-node/cardano-node doc-gif-scripts/fake-node/fake-cardano-node.c
    ```
 
 3. Run each tape, the recordings are written in the `doc-gif-scripts/out` folder:

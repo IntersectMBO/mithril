@@ -9,7 +9,9 @@ WITHOUT_NODE="${1:-}"
 useradd --create-home --shell /bin/bash cardano 2>/dev/null || true
 mkdir -p /cardano/config /cardano/db /cardano/ipc /cardano/keys /opt/cardano/bin
 cp "$FAKE_NODE_DIR"/config/*.json /cardano/config/
-cp "$FAKE_NODE_DIR"/cardano-node /opt/cardano/bin/cardano-node
+# The fake Cardano node is a copy of bash that only waits: it runs as `cardano-node`,
+# so that `mithril-setup` discovers its command line, which bash ignores after the script
+cp "$(command -v bash)" /opt/cardano/bin/cardano-node
 echo '{"type": "KesSigningKey_ed25519_kes_2^6", "cborHex": "..."}' > /cardano/keys/kes.skey
 echo '{"type": "VrfSigningKey_PraosVRF", "cborHex": "..."}' > /cardano/keys/vrf.skey
 echo '{"type": "NodeOperationalCertificate", "cborHex": "..."}' > /cardano/keys/node.cert
@@ -20,7 +22,7 @@ chown cardano:cardano /home/cardano/mithril-setup
 
 [[ "$WITHOUT_NODE" == '--without-node' ]] && exit 0
 
-su cardano -c 'nohup /opt/cardano/bin/cardano-node run \
+su cardano -c 'nohup /opt/cardano/bin/cardano-node -c "while :; do sleep 3600; done" cardano-node run \
   --config /cardano/config/config.json \
   --topology /cardano/config/topology.json \
   --database-path /cardano/db \
