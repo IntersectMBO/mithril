@@ -3,3 +3,4 @@ target/
 mithril-setup
 .DS_Store
 stores
+doc-gif-scripts/out/

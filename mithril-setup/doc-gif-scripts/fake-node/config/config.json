@@ -1,0 +1,7 @@
+{
+  "AlonzoGenesisFile": "alonzo-genesis.json",
+  "ByronGenesisFile": "byron-genesis.json",
+  "ConwayGenesisFile": "conway-genesis.json",
+  "ShelleyGenesisFile": "shelley-genesis.json",
+  "Protocol": "Cardano"
+}

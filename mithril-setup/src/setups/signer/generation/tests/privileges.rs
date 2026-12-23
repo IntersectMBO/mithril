@@ -76,7 +76,7 @@ fn the_signer_summary_warns_first_without_a_mithril_relay() {
     assert_eq!(
         vec![
             "[mithril-signer-setup] Warning: RELAY_ENDPOINT is empty, so the signer contacts the aggregator directly from this machine",
-            "[mithril-signer-setup] Warning: the production deployment, required on mainnet, goes through a Mithril relay on a Cardano relay: set it up with the manual, set RELAY_ENDPOINT at the top of this script and run it again (not needed for a naive deployment on a test network), see: https://mithril.network/doc/manual/operate/run-signer-node#set-up-the-mithril-relay-node",
+            "[mithril-signer-setup] Warning: the production deployment, required on mainnet, goes through a Mithril relay on a Cardano relay: set it up with the manual, set RELAY_ENDPOINT at the top of this script and run it again (not needed for a naive deployment on a test network), see: https://mithril.network/doc/manual/operate/run-signer-node/relay-node#set-up-the-mithril-relay",
         ],
         logs(&output)[..2]
     );

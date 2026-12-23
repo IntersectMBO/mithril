@@ -72,8 +72,8 @@ SYSTEMD_UNITS_DIR='/etc/systemd/system'
 readonly SIGNER_SERVICE='mithril-signer'
 readonly DMQ_RELEASES_URL='https://github.com/IntersectMBO/dmq-node/releases/download'
 readonly DMQ_SERVICE='dmq-bp'
-readonly SIGNER_RELAY_MANUAL_URL='https://mithril.network/doc/manual/operate/run-signer-node#set-up-the-mithril-relay-node'
-readonly DMQ_MANUAL_URL='https://mithril.network/doc/manual/operate/run-signer-node#set-up-the-dmq-node-beta'
+readonly SIGNER_RELAY_MANUAL_URL='https://mithril.network/doc/manual/operate/run-signer-node/relay-node#set-up-the-mithril-relay'
+readonly DMQ_MANUAL_URL='https://mithril.network/doc/manual/operate/run-signer-node/relay-node#set-up-the-dmq-node-beta'
 
 # Temporary directory of the downloads, removed on exit
 WORK_DIR=''
@@ -607,7 +607,7 @@ dmq_summary() {
   log "- allow the incoming traffic on port $DMQ_PORT of this machine from your relays only"
   log "- declare the DMQ node of your relays as a ledger peer (CIP-155)"
   log "- see more about the DMQ node and its firewall configuration in the Mithril documentation:"
-  log "https://mithril.network/doc/manual/operate/run-signer-node/#firewall-configuration-1"
+  log "https://mithril.network/doc/manual/operate/run-signer-node/setup#firewall-configuration"
 }
 
 # T8: the DMQ node is removed after the signer, which uses it
