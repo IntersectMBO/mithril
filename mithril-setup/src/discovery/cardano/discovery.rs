@@ -52,6 +52,11 @@ pub struct CardanoDiscovery {
 
     /// Name of the user running the node
     pub service_user: Option<String>,
+
+    /// Address the node listens on, given by `--host-addr`
+    ///
+    /// Unknown when the option is not given: the node then listens on every interface.
+    pub host_addr: Option<String>,
 }
 
 /// Role of the node selected on the machine
@@ -93,6 +98,7 @@ impl CardanoDiscovery {
             kes_agent_socket: None,
             bulk_credentials_file: None,
             service_user: None,
+            host_addr: None,
         }
     }
 }

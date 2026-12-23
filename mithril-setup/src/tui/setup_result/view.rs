@@ -50,6 +50,8 @@ pub fn render(setup_result: &SetupResult, frame: &mut Frame) {
         .chain([Line::default()])
         .chain(wrapped(COMMAND_INTRO))
         .chain(wrapped(setup_result.command).map(|line| line.bold()))
+        .chain([Line::default()])
+        .chain(setup_result.additional_info.into_iter().flat_map(wrapped))
         .collect();
 
     // The text is centered in the box, each line horizontally and all the lines vertically
@@ -85,12 +87,13 @@ mod tests {
 
     use super::*;
 
-    const COMMAND: &str = "./mithril-signer-setup.sh --env-file ./mithril-signer.env";
+    const COMMAND: &str = "./mithril-signer-setup.sh install";
 
     fn setup_result() -> SetupResult {
         SetupResult {
             message: "The setup script is generated",
             command: COMMAND,
+            additional_info: Some("Additional information"),
         }
     }
 
@@ -116,7 +119,7 @@ mod tests {
         for expected in [
             "✓ The setup script is generated",
             COMMAND_INTRO,
-            "./mithril-signer-setup.sh --env-file ./mithril-signer.env",
+            "./mithril-signer-setup.sh install",
             "[ Exit ]",
             "Enter/Esc exit",
         ] {
@@ -129,14 +132,24 @@ mod tests {
 
     #[test]
     fn command_goes_on_more_lines_on_a_narrow_terminal() {
-        // 38 characters inside the borders
-        let text = lines(&rendered_buffer(&setup_result(), 40)).join("\n");
+        // Longer than the 38 characters inside the borders of a 40 characters wide terminal
+        const LONG_COMMAND: &str =
+            "sudo this-is-a-very-long-command-line && this-is-secondary-very-long-command";
+        let setup_result = SetupResult {
+            command: LONG_COMMAND,
+            ..setup_result()
+        };
 
-        assert!(!text.contains(COMMAND), "{text}");
+        let text = lines(&rendered_buffer(&setup_result, 40)).join("\n");
+
+        assert!(!text.contains(LONG_COMMAND), "{text}");
         assert!(
-            text.contains("./mithril-signer-setup.sh --env-file"),
+            text.contains("sudo this-is-a-very-long-command-line"),
             "{text}"
         );
-        assert!(text.contains("./mithril-signer.env"), "{text}");
+        assert!(
+            text.contains("&& this-is-secondary-very-long-command"),
+            "{text}"
+        );
     }
 }

@@ -28,6 +28,12 @@ As a minor extension, we have adopted a slightly different versioning convention
 
 - Support for a minimum signing window in the aggregator (`MINIMUM_SIGNING_WINDOW_MS`, disabled by default), which gives the signers a minimum time to send their signatures before a certificate is created.
 
+- **UNSTABLE**:
+  - Mithril setup:
+    - The `signer` command of the Mithril setup generates a `mithril-signer-setup.sh` script at the end of the setup, which installs the Mithril signer and the DMQ node beside the block producer as `systemd` services, with the signer values in a `mithril-signer.env` file.
+    - The signer setup script runs as a user with `sudo` for the privileged commands, has configurable install directories, can install provided binaries, checks every binary before stopping the services, and has an `uninstall` command.
+    - The `signer` command discovers and guesses the DMQ node values (version, network magic and peers), and discovers the Shelley genesis file in the version 2 layout of the Cardano node configuration (since Cardano node `11.2`).
+
 ## Mithril Distribution [2650.0] - 2026-12-14
 
 - **BREAKING** changes in Mithril client library:

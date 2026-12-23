@@ -1,6 +1,6 @@
 //! Field rules: small, pure and composable checks of a single raw value
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 use url::Url;
@@ -100,6 +100,72 @@ pub fn ip_address() -> FieldRule {
     Arc::new(|value| match value.parse::<IpAddr>() {
         Ok(_) => Ok(()),
         Err(_) => Err(format!("{} is not an IP address", quoted(value))),
+    })
+}
+
+/// Maximum length of a DNS name, without its trailing dot
+const DNS_NAME_MAX_LENGTH: usize = 253;
+
+/// Maximum length of a label of a DNS name
+const DNS_LABEL_MAX_LENGTH: usize = 63;
+
+/// The host is a DNS name, e.g. `relay1.example.com`
+///
+/// Labels of letters, digits and `-`, not starting or ending with `-`. The last label is not
+/// only digits, so a malformed IPv4 address such as `256.0.0.1` is not taken as a DNS name.
+fn is_dns_name(host: &str) -> bool {
+    let is_label = |label: &str| {
+        (1..=DNS_LABEL_MAX_LENGTH).contains(&label.len())
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+
+    host.len() <= DNS_NAME_MAX_LENGTH
+        && host.split('.').all(is_label)
+        && !host
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .all(|c| c.is_ascii_digit())
+}
+
+/// Reason why a peer is not a `host:port`, if it is not one
+fn host_port_error(peer: &str) -> Option<String> {
+    let Some((host, port)) = peer.rsplit_once(':') else {
+        return Some(format!("{} has no port", quoted(peer)));
+    };
+    if host.parse::<Ipv4Addr>().is_err() && !is_dns_name(host) {
+        return Some(format!(
+            "{} is not an IPv4 address or a DNS name",
+            quoted(host)
+        ));
+    }
+    let is_port = !port.is_empty()
+        && port.chars().all(|c| c.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|port| port > 0);
+    if !is_port {
+        return Some(format!(
+            "{} is not a port between 1 and 65535",
+            quoted(port)
+        ));
+    }
+
+    None
+}
+
+/// The value is a comma-separated list of `host:port`, e.g. `192.168.1.30:6161,relay.example.com:6161`
+///
+/// A host is an IPv4 address or a DNS name, a port is between 1 and 65535. There is no
+/// whitespace around the commas.
+pub fn host_port_list() -> FieldRule {
+    Arc::new(|value| match value.split(',').find_map(host_port_error) {
+        None => Ok(()),
+        Some(reason) => Err(format!(
+            "{} is not a comma-separated list of host:port: {reason}",
+            quoted(value)
+        )),
     })
 }
 
@@ -311,6 +377,131 @@ mod tests {
                     "{value}"
                 );
             }
+        }
+    }
+
+    mod host_port_list {
+        use super::*;
+
+        fn rejection(value: &str, reason: &str) -> Result<(), String> {
+            Err(format!(
+                "{} is not a comma-separated list of host:port: {reason}",
+                quoted(value)
+            ))
+        }
+
+        #[test]
+        fn accepts_one_peer() {
+            let rule = host_port_list();
+
+            for value in [
+                "192.168.1.30:6161",
+                "relay1.example.com:6161",
+                "relay-1:1",
+                "localhost:65535",
+                "0.0.0.0:3001",
+            ] {
+                assert_eq!(Ok(()), rule(value), "{value}");
+            }
+        }
+
+        #[test]
+        fn accepts_several_peers() {
+            assert_eq!(
+                Ok(()),
+                host_port_list()("192.168.1.30:6161,relay2.example.com:6162,10.0.0.3:6161")
+            );
+        }
+
+        #[test]
+        fn rejects_a_peer_without_port() {
+            let rule = host_port_list();
+
+            assert_eq!(
+                rejection("192.168.1.30", "'192.168.1.30' has no port"),
+                rule("192.168.1.30")
+            );
+            assert_eq!(
+                rejection("192.168.1.30:6161,relay2", "'relay2' has no port"),
+                rule("192.168.1.30:6161,relay2")
+            );
+        }
+
+        #[test]
+        fn rejects_an_empty_list_and_an_empty_peer() {
+            let rule = host_port_list();
+
+            assert_eq!(rejection("", "'' has no port"), rule(""));
+            assert_eq!(
+                rejection("192.168.1.30:6161,", "'' has no port"),
+                rule("192.168.1.30:6161,")
+            );
+        }
+
+        #[test]
+        fn rejects_a_bad_port() {
+            let rule = host_port_list();
+
+            for port in ["0", "65536", "", "+80", "-1", "port", "61 61"] {
+                let value = format!("192.168.1.30:{port}");
+                assert_eq!(
+                    rejection(
+                        &value,
+                        &format!("'{port}' is not a port between 1 and 65535")
+                    ),
+                    rule(&value),
+                    "{value}"
+                );
+            }
+        }
+
+        #[test]
+        fn rejects_a_bad_host() {
+            let rule = host_port_list();
+
+            for host in [
+                "",
+                "256.0.0.1",
+                "192.168.1",
+                "-relay.example.com",
+                "relay-.example.com",
+                "relay..example.com",
+                "relay_1.example.com",
+                "[::1]",
+                "::1",
+                &"a".repeat(DNS_LABEL_MAX_LENGTH + 1),
+                &format!("{}com", "a.".repeat(DNS_NAME_MAX_LENGTH / 2)),
+            ] {
+                let value = format!("{host}:6161");
+                assert_eq!(
+                    rejection(
+                        &value,
+                        &format!("{} is not an IPv4 address or a DNS name", quoted(host))
+                    ),
+                    rule(&value),
+                    "{value}"
+                );
+            }
+        }
+
+        #[test]
+        fn rejects_whitespace() {
+            let rule = host_port_list();
+
+            assert_eq!(
+                rejection(
+                    "192.168.1.30:6161, 10.0.0.3:6161",
+                    "' 10.0.0.3' is not an IPv4 address or a DNS name"
+                ),
+                rule("192.168.1.30:6161, 10.0.0.3:6161")
+            );
+            assert_eq!(
+                rejection(
+                    "192.168.1.30:6161 ",
+                    "'6161 ' is not a port between 1 and 65535"
+                ),
+                rule("192.168.1.30:6161 ")
+            );
         }
     }
 

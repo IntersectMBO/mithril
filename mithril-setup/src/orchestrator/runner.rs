@@ -30,6 +30,9 @@ pub struct SetupResult {
 
     /// Command the user runs to finish the setup
     pub command: &'static str,
+
+    /// Additional information to show to the user
+    pub additional_info: Option<&'static str>,
 }
 
 /// Outcome of a run that did not fail

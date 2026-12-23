@@ -104,6 +104,7 @@ impl CardanoDiscoverer {
             kes_agent_socket: command_line.kes_agent_socket.as_deref().map(resolve),
             bulk_credentials_file: command_line.bulk_credentials_file.as_deref().map(resolve),
             service_user: process.user,
+            host_addr: command_line.host_addr,
         })
     }
 
@@ -115,6 +116,12 @@ impl CardanoDiscoverer {
         for process in processes {
             let instance = NodeInstance { pid: process.pid };
             let command_line = NodeCommandLine::parse(&process.args);
+            debug!(
+                pid = instance.pid,
+                command_line = %command_line,
+                "Cardano node command line parsed"
+            );
+
             debug!(
                 pid = instance.pid,
                 block_producer = command_line.is_block_producer(),
@@ -171,6 +178,18 @@ mod tests {
         let result = CardanoDiscoverer::host().detect_nodes().await;
 
         assert!(result.is_ok(), "Expected Ok, got {result:?}");
+    }
+
+    #[tokio::test]
+    async fn discoverer_is_usable_as_a_node_discoverer() {
+        let discoverer: Arc<dyn NodeDiscoverer> = Arc::new(FakeProbes::default().discoverer());
+
+        let result = discoverer.discover().await;
+
+        assert!(
+            matches!(result, Err(CardanoDiscoveryError::NoCardanoNode)),
+            "Expected Err(NoCardanoNode), got {result:?}"
+        );
     }
 
     mod detect_nodes {
@@ -253,6 +272,8 @@ mod tests {
                     "/opt/cardano/config.json",
                     "--topology",
                     "/opt/cardano/topology.json",
+                    "--host-addr",
+                    "192.168.1.60",
                 ])
             };
 
@@ -292,6 +313,7 @@ mod tests {
                     kes_agent_socket: None,
                     bulk_credentials_file: None,
                     service_user: Some("cardano".to_string()),
+                    host_addr: Some("192.168.1.60".to_string()),
                 },
                 discovery
             );
@@ -309,6 +331,7 @@ mod tests {
             assert_eq!(None, discovery.shelley_genesis_file);
             assert_eq!(None, discovery.network);
             assert_eq!(Vec::<Peer>::new(), discovery.pool_peers);
+            assert_eq!(None, discovery.host_addr);
         }
 
         #[tokio::test]

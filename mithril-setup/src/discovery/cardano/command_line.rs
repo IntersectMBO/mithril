@@ -1,5 +1,7 @@
 //! Parsing of the `cardano-node run` command line
 
+use std::fmt::{self, Display, Formatter};
+
 /// Options of a `cardano-node run` command line relevant to the discovery
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NodeCommandLine {
@@ -11,6 +13,7 @@ pub(crate) struct NodeCommandLine {
     pub kes_agent_socket: Option<String>,
     pub operational_certificate: Option<String>,
     pub bulk_credentials_file: Option<String>,
+    pub host_addr: Option<String>,
     pub start_as_non_producing_node: bool,
 }
 
@@ -47,6 +50,7 @@ impl NodeCommandLine {
                 "shelley-operational-certificate" => &mut command_line.operational_certificate,
                 "shelley-kes-agent-socket" => &mut command_line.kes_agent_socket,
                 "bulk-credentials-file" => &mut command_line.bulk_credentials_file,
+                "host-addr" => &mut command_line.host_addr,
                 _ => continue,
             };
             if value.is_some() {
@@ -91,6 +95,38 @@ impl NodeCommandLine {
     }
 }
 
+/// Shows the parsed options as `cardano-node` options, in the order of the fields
+///
+/// Only the options found on the command line are shown, the unknown arguments are not kept by
+/// the parsing so they are not shown.
+impl Display for NodeCommandLine {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let options = [
+            ("socket-path", &self.socket_path),
+            ("database-path", &self.database_path),
+            ("config", &self.config),
+            ("topology", &self.topology),
+            ("shelley-kes-key", &self.kes_key),
+            ("shelley-kes-agent-socket", &self.kes_agent_socket),
+            (
+                "shelley-operational-certificate",
+                &self.operational_certificate,
+            ),
+            ("bulk-credentials-file", &self.bulk_credentials_file),
+            ("host-addr", &self.host_addr),
+        ];
+        let mut parts: Vec<String> = options
+            .into_iter()
+            .filter_map(|(name, value)| value.as_ref().map(|value| format!("--{name} {value}")))
+            .collect();
+        if self.start_as_non_producing_node {
+            parts.push(format!("--{}", NON_PRODUCING_NODE_FLAGS[0]));
+        }
+
+        write!(f, "{}", parts.join(" "))
+    }
+}
+
 /// Flags (without value) starting the node as a non-producing node, the second one is deprecated
 const NON_PRODUCING_NODE_FLAGS: [&str; 2] = ["start-as-non-producing-node", "non-producing-node"];
 
@@ -101,6 +137,32 @@ mod tests {
     fn parse(args: &[&str]) -> NodeCommandLine {
         let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
         NodeCommandLine::parse(&args)
+    }
+
+    #[test]
+    fn displays_the_parsed_options_as_cardano_node_options() {
+        let command_line = parse(&[
+            "run",
+            "--topology",
+            "/opt/cardano/topology.json",
+            "--port",
+            "3001",
+            "--socket-path=/ipc/node.socket",
+            "--shelley-kes-key",
+            "kes.skey",
+            "--non-producing-node",
+        ]);
+
+        assert_eq!(
+            "--socket-path /ipc/node.socket --topology /opt/cardano/topology.json \
+             --shelley-kes-key kes.skey --start-as-non-producing-node",
+            command_line.to_string()
+        );
+    }
+
+    #[test]
+    fn displays_an_empty_command_line_as_an_empty_text() {
+        assert_eq!("", NodeCommandLine::default().to_string());
     }
 
     #[test]
@@ -160,6 +222,23 @@ mod tests {
             },
             command_line
         );
+    }
+
+    #[test]
+    fn parses_the_host_address() {
+        for args in [
+            &["run", "--host-addr", "192.168.1.60", "--port", "3001"][..],
+            &["run", "--host-addr=192.168.1.60", "--port=3001"][..],
+        ] {
+            assert_eq!(
+                NodeCommandLine {
+                    host_addr: Some("192.168.1.60".to_string()),
+                    ..NodeCommandLine::default()
+                },
+                parse(args),
+                "for {args:?}"
+            );
+        }
     }
 
     #[test]

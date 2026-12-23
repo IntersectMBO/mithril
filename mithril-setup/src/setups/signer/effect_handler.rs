@@ -1,7 +1,11 @@
 //! Effect handler of the Mithril signer setup
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use anyhow::Context;
 use async_trait::async_trait;
 
 use crate::StdResult;
@@ -9,30 +13,53 @@ use crate::discovery::cardano::{CardanoDiscoverer, NodeDiscoverer};
 use crate::guessing::{MithrilNetworksSignerGuesserConfig, SignerGuesserConfig};
 use crate::runner::{EffectHandler, SetupResult};
 use crate::schema::{FieldError, apply_defaults, check_store};
-use crate::setups::signer::{SignerStore, signer_schema};
+use crate::setups::signer::{
+    SIGNER_SETUP_SCRIPT_NAME, SignerStore, signer_schema, signer_setup_script,
+};
 use crate::store::Store;
 
 /// Result shown once the setup script is generated
 pub const SIGNER_SETUP_RESULT: SetupResult = SetupResult {
     message: "The setup script of the Mithril signer is generated",
-    // Placeholder of the command running the setup script, to update once the script exists
-    command: "./mithril-signer-setup.sh --env-file ./mithril-signer.env",
+    command: "./mithril-signer-setup.sh install",
+    additional_info: Some(
+        "See more about the DMQ node and its firewall configuration in the output generated setup script",
+    ),
 };
+
+/// Permissions of the generated setup script: executable by everyone, writable by its owner
+#[cfg(unix)]
+const SIGNER_SETUP_SCRIPT_MODE: u32 = 0o755;
 
 /// Effect handler performing the I/O needed to setup a Mithril signer
 pub struct SignerEffectHandler {
     discoverer: Arc<dyn NodeDiscoverer>,
     guesser: Arc<dyn SignerGuesserConfig>,
+    output_dir: PathBuf,
 }
 
 impl SignerEffectHandler {
     /// Create an effect handler discovering the Cardano node with the given discoverer, and
     /// guessing the signer values with the given guesser
+    ///
+    /// The setup script is written in the current directory, see [Self::with_output_dir].
     pub fn new(discoverer: Arc<dyn NodeDiscoverer>, guesser: Arc<dyn SignerGuesserConfig>) -> Self {
         Self {
             discoverer,
             guesser,
+            output_dir: PathBuf::from("."),
         }
+    }
+
+    /// Write the setup script in the given directory
+    pub fn with_output_dir(mut self, output_dir: &Path) -> Self {
+        self.output_dir = output_dir.to_path_buf();
+        self
+    }
+
+    /// Path of the generated setup script
+    pub fn setup_script_path(&self) -> PathBuf {
+        self.output_dir.join(SIGNER_SETUP_SCRIPT_NAME)
     }
 
     /// Create an effect handler discovering the Cardano node running on the Linux host, and
@@ -70,27 +97,49 @@ impl EffectHandler for SignerEffectHandler {
         check_store(&signer_schema(), &store)
     }
 
-    async fn export_to_artifact(&self, _store: Store) -> StdResult<()> {
-        // The setup script is not generated yet
+    async fn export_to_artifact(&self, store: Store) -> StdResult<()> {
+        let script = signer_setup_script(&store)
+            .with_context(|| "Could not generate the setup script of the Mithril signer")?;
+        let path = self.setup_script_path();
+
+        tokio::fs::write(&path, script)
+            .await
+            .with_context(|| format!("Could not write the setup script '{}'", path.display()))?;
+        // Set after the write: the mode given on creation is reduced by the umask, and the
+        // mode of an existing file is kept
+        #[cfg(unix)]
+        tokio::fs::set_permissions(
+            &path,
+            std::fs::Permissions::from_mode(SIGNER_SETUP_SCRIPT_MODE),
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "Could not make the setup script '{}' executable",
+                path.display()
+            )
+        })?;
+
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::sync::Mutex;
 
     use anyhow::anyhow;
 
-    use crate::discovery::cardano::{CardanoDiscovery, CardanoDiscoveryError};
+    use crate::discovery::cardano::{CardanoDiscovery, CardanoDiscoveryError, NodeRole};
     use crate::guessing::{CardanoNetwork, SignerGuessedConfig};
     use crate::setups::signer::{
         AGGREGATOR_ENDPOINT, CARDANO_NODE_SOCKET_PATH, DATA_STORES_DIRECTORY, DB_DIRECTORY,
-        ENABLE_METRICS_SERVER, METRICS_SERVER_IP, NETWORK, NETWORK_MAGIC,
+        DMQ_HOST_ADDR, DMQ_INSTALL_DIR, DMQ_NETWORK_MAGIC, DMQ_VERSION, ENABLE_METRICS_SERVER,
+        METRICS_SERVER_IP, MITHRIL_INSTALL_DIR, NETWORK, NETWORK_MAGIC,
         OPERATIONAL_CERTIFICATE_PATH, RUN_INTERVAL,
     };
     use crate::store::{Entry, Origin};
+    use crate::test_dir;
 
     use super::*;
 
@@ -136,6 +185,18 @@ mod tests {
                 ),
                 store_retention_limit: 5,
                 run_interval: 60000,
+                // Like the embedded guesser: a DMQ version for the public networks only, and no
+                // DMQ network for a private network
+                dmq_version: match network {
+                    CardanoNetwork::Mainnet | CardanoNetwork::Preprod | CardanoNetwork::Preview => {
+                        Some("0.9.1.0".to_string())
+                    }
+                    _ => None,
+                },
+                dmq_network_magic: match network {
+                    CardanoNetwork::Private(_) => None,
+                    _ => Some(2147483650),
+                },
             }
         }
     }
@@ -163,6 +224,9 @@ mod tests {
             database_dir: Some(PathBuf::from("/cardano/db")),
             network: Some(CardanoNetwork::Preview),
             kes_key_path: Some(PathBuf::from("/cardano/keys/kes.skey")),
+            service_user: Some("cardano".to_string()),
+            shelley_genesis_file: Some(PathBuf::from("/cardano/config/shelley-genesis.json")),
+            host_addr: Some("192.168.1.60".to_string()),
             ..CardanoDiscovery::dummy()
         })
     }
@@ -305,31 +369,162 @@ mod tests {
         };
         assert_eq!(
             (
+                default("/opt/mithril"),
                 default("/opt/mithril/stores"),
                 default("true"),
-                default("0.0.0.0")
+                default("0.0.0.0"),
+                default("/opt/dmq"),
             ),
             (
+                store.get(MITHRIL_INSTALL_DIR).cloned(),
                 store.get(DATA_STORES_DIRECTORY).cloned(),
                 store.get(ENABLE_METRICS_SERVER).cloned(),
                 store.get(METRICS_SERVER_IP).cloned(),
+                store.get(DMQ_INSTALL_DIR).cloned(),
             )
         );
+    }
+
+    mod dmq_values {
+        use super::*;
+
+        async fn guess_for(values: &[(&str, &str)]) -> Store {
+            let mut store = Store::default();
+            for (key, value) in values {
+                store.set(key, value, Origin::User);
+            }
+
+            handler().guess(store).await.unwrap()
+        }
+
+        fn entry(store: &Store, key: &str) -> Option<(String, Origin)> {
+            store.get(key).map(|entry| (entry.value.clone(), entry.origin))
+        }
+
+        #[tokio::test]
+        async fn guess_sets_the_dmq_version_and_magic_of_a_public_network() {
+            let store = guess_for(&[(NETWORK, "preview")]).await;
+
+            assert_eq!(
+                Some(("0.9.1.0".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_VERSION)
+            );
+            assert_eq!(
+                Some(("2147483650".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_NETWORK_MAGIC)
+            );
+        }
+
+        #[tokio::test]
+        async fn guess_falls_back_on_the_default_dmq_version_when_none_is_guessed() {
+            let store = guess_for(&[(NETWORK, "devnet")]).await;
+
+            assert_eq!(
+                Some(("0.8.0.0".to_string(), Origin::Default)),
+                entry(&store, DMQ_VERSION)
+            );
+            assert_eq!(
+                Some(("2147483650".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_NETWORK_MAGIC)
+            );
+        }
+
+        #[tokio::test]
+        async fn guess_leaves_the_dmq_network_magic_to_the_user_on_a_private_network() {
+            let store = guess_for(&[(NETWORK, "private")]).await;
+
+            assert_eq!(
+                Some(("0.8.0.0".to_string(), Origin::Default)),
+                entry(&store, DMQ_VERSION)
+            );
+            assert_eq!(None, entry(&store, DMQ_NETWORK_MAGIC));
+            assert_eq!(None, entry(&store, NETWORK_MAGIC));
+        }
+
+        #[tokio::test]
+        async fn guess_keeps_the_dmq_network_magic_set_by_the_user_on_a_private_network() {
+            let store = guess_for(&[(NETWORK_MAGIC, "4"), (DMQ_NETWORK_MAGIC, "42")]).await;
+
+            assert_eq!(
+                Some(("42".to_string(), Origin::User)),
+                entry(&store, DMQ_NETWORK_MAGIC)
+            );
+        }
+
+        #[tokio::test]
+        async fn guess_leaves_the_dmq_host_address_to_the_user_for_a_discovered_relay() {
+            let handler = handler_discovering(|| {
+                Ok(CardanoDiscovery {
+                    role: NodeRole::Relay,
+                    network: Some(CardanoNetwork::Preview),
+                    host_addr: Some("192.168.1.30".to_string()),
+                    ..CardanoDiscovery::dummy()
+                })
+            });
+            let discovered = handler.discover().await.unwrap();
+
+            let store = handler.guess(discovered).await.unwrap();
+
+            assert_eq!(None, entry(&store, DMQ_HOST_ADDR));
+            assert_eq!(
+                Some(("2147483650".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_NETWORK_MAGIC)
+            );
+        }
+
+        #[tokio::test]
+        async fn guess_replaces_the_dmq_values_guessed_for_a_public_network_by_a_private_one() {
+            let handler = handler();
+            let discovered = handler.discover().await.unwrap();
+            let mut store = handler.guess(discovered).await.unwrap();
+            assert_eq!(
+                Some(("0.9.1.0".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_VERSION)
+            );
+
+            store.set(NETWORK_MAGIC, "4", Origin::User);
+            let store = handler.guess(store).await.unwrap();
+
+            assert_eq!(
+                Some(("0.8.0.0".to_string(), Origin::Default)),
+                entry(&store, DMQ_VERSION)
+            );
+            assert_eq!(None, entry(&store, DMQ_NETWORK_MAGIC));
+
+            // And back to a public network
+            let mut store = store;
+            store.set(NETWORK_MAGIC, "2", Origin::User);
+            let store = handler.guess(store).await.unwrap();
+
+            assert_eq!(
+                Some(("2147483650".to_string(), Origin::Guessed)),
+                entry(&store, DMQ_NETWORK_MAGIC)
+            );
+        }
     }
 
     #[tokio::test]
     async fn guess_keeps_the_user_values_over_the_default_ones() {
         let mut store = Store::default();
         store.set(ENABLE_METRICS_SERVER, "false", Origin::User);
+        store.set(MITHRIL_INSTALL_DIR, "/srv/mithril", Origin::User);
+        store.set(DMQ_INSTALL_DIR, "/srv/dmq", Origin::User);
 
         let store = handler().guess(store).await.unwrap();
 
-        assert_eq!(
+        let user = |value: &str| {
             Some(Entry {
-                value: "false".to_string(),
+                value: value.to_string(),
                 origin: Origin::User,
-            }),
-            store.get(ENABLE_METRICS_SERVER).cloned()
+            })
+        };
+        assert_eq!(
+            (user("false"), user("/srv/mithril"), user("/srv/dmq")),
+            (
+                store.get(ENABLE_METRICS_SERVER).cloned(),
+                store.get(MITHRIL_INSTALL_DIR).cloned(),
+                store.get(DMQ_INSTALL_DIR).cloned(),
+            )
         );
     }
 
@@ -434,8 +629,121 @@ mod tests {
         assert!(result.is_err(), "Expected Err, got {result:?}");
     }
 
+    /// Store discovered and guessed, completed by the user with the missing certificate
+    async fn complete_store() -> Store {
+        let mut store = discovered_and_guessed_store().await;
+        store.set(
+            OPERATIONAL_CERTIFICATE_PATH,
+            "/cardano/keys/node.cert",
+            Origin::User,
+        );
+        store
+    }
+
+    /// The given script without its line holding the generation date, that changes every second
+    #[cfg(unix)]
+    fn without_generation_line(script: &str) -> String {
+        script
+            .lines()
+            .filter(|line| !line.starts_with("# Generated by "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[cfg(unix)]
+    fn file_mode(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn setup_script_is_written_in_the_current_directory_by_default() {
+        assert_eq!(
+            PathBuf::from("./mithril-signer-setup.sh"),
+            SignerEffectHandler::host().setup_script_path()
+        );
+    }
+
+    #[test]
+    fn setup_result_runs_the_generated_script_without_sudo() {
+        assert_eq!(
+            format!("./{SIGNER_SETUP_SCRIPT_NAME} install"),
+            SIGNER_SETUP_RESULT.command
+        );
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
-    async fn save_succeeds() {
-        handler().export_to_artifact(Store::default()).await.unwrap();
+    async fn export_writes_the_executable_setup_script_in_the_output_dir() {
+        let dir = test_dir!();
+        let store = complete_store().await;
+        let handler = handler().with_output_dir(&dir);
+
+        handler.export_to_artifact(store.clone()).await.unwrap();
+
+        let path = dir.join(SIGNER_SETUP_SCRIPT_NAME);
+        assert_eq!(
+            without_generation_line(&signer_setup_script(&store).unwrap()),
+            without_generation_line(&std::fs::read_to_string(&path).unwrap())
+        );
+        assert_eq!(0o755, file_mode(&path));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn export_replaces_an_existing_setup_script_and_makes_it_executable() {
+        let dir = test_dir!();
+        let path = dir.join(SIGNER_SETUP_SCRIPT_NAME);
+        std::fs::write(&path, "previous script").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let store = complete_store().await;
+
+        handler()
+            .with_output_dir(&dir)
+            .export_to_artifact(store.clone())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            without_generation_line(&signer_setup_script(&store).unwrap()),
+            without_generation_line(&std::fs::read_to_string(&path).unwrap())
+        );
+        assert_eq!(0o755, file_mode(&path));
+    }
+
+    #[tokio::test]
+    async fn export_fails_without_writing_when_a_required_value_is_missing() {
+        let dir = test_dir!();
+
+        let error = handler()
+            .with_output_dir(&dir)
+            .export_to_artifact(discovered_and_guessed_store().await)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            "Could not generate the setup script of the Mithril signer: \
+             The value of 'operational_certificate_path' is required, but it is not set",
+            format!("{error:#}")
+        );
+        assert!(!dir.join(SIGNER_SETUP_SCRIPT_NAME).exists());
+    }
+
+    #[tokio::test]
+    async fn export_fails_when_the_output_dir_does_not_exist() {
+        let dir = test_dir!().join("missing");
+
+        let error = handler()
+            .with_output_dir(&dir)
+            .export_to_artifact(complete_store().await)
+            .await
+            .unwrap_err();
+
+        assert!(
+            format!("{error:#}").starts_with(&format!(
+                "Could not write the setup script '{}'",
+                dir.join(SIGNER_SETUP_SCRIPT_NAME).display()
+            )),
+            "{error:#}"
+        );
     }
 }

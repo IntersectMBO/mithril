@@ -1,10 +1,19 @@
 //! Configuration values expected by the Mithril signer setup
 
 use crate::rules::{
-    FieldRule, absolute_path, http_url, integer_between, ip_address, json_object, no_whitespace,
-    one_of, valid_path,
+    FieldRule, absolute_path, host_port_list, http_url, integer_between, ip_address, json_object,
+    no_whitespace, one_of, valid_path,
 };
 use crate::schema::{FieldSpec, Presence};
+
+/// Key of the user running the Cardano node, the signer service runs as this user
+pub const SERVICE_USER: &str = "service_user";
+
+/// Key of the distribution of the Mithril binaries to install
+pub const MITHRIL_DISTRIBUTION: &str = "mithril_distribution";
+
+/// Key of the directory where the Mithril signer binary is installed
+pub const MITHRIL_INSTALL_DIR: &str = "mithril_install_dir";
 
 /// Key of the Cardano node socket path
 pub const CARDANO_NODE_SOCKET_PATH: &str = "cardano_node_socket_path";
@@ -58,6 +67,33 @@ pub const METRICS_SERVER_IP: &str = "metrics_server_ip";
 /// Key of the signer metrics server port
 pub const METRICS_SERVER_PORT: &str = "metrics_server_port";
 
+/// Key of the version of the DMQ node to install
+pub const DMQ_VERSION: &str = "dmq_version";
+
+/// Key of the directory where the DMQ node binary and its files are installed
+pub const DMQ_INSTALL_DIR: &str = "dmq_install_dir";
+
+/// Key of the DMQ node socket path, read by the signer
+pub const DMQ_NODE_SOCKET_PATH: &str = "dmq_node_socket_path";
+
+/// Key of the DMQ network magic
+pub const DMQ_NETWORK_MAGIC: &str = "dmq_network_magic";
+
+/// Key of the Shelley genesis file of the Cardano node, read by the DMQ node
+pub const CARDANO_SHELLEY_GENESIS_FILE: &str = "cardano_shelley_genesis_file";
+
+/// Key of the address the DMQ node listens on
+pub const DMQ_HOST_ADDR: &str = "dmq_host_addr";
+
+/// Key of the port the DMQ node listens on
+pub const DMQ_PORT: &str = "dmq_port";
+
+/// Port a DMQ node listens on by default, the one of the manual
+pub const DEFAULT_DMQ_PORT: &str = "6161";
+
+/// Key of the DMQ nodes of the relays of the block producer, its peers
+pub const DMQ_RELAY_PEERS: &str = "dmq_relay_peers";
+
 /// Names of the Cardano networks, as discovered and as expected by the Mithril signer
 const NETWORK_NAMES: &[&str] = &["mainnet", "preprod", "preview", "devnet", "private"];
 
@@ -82,6 +118,31 @@ fn endpoint_rules() -> Vec<FieldRule> {
 /// Configuration values expected to setup a Mithril signer
 pub fn signer_schema() -> Vec<FieldSpec> {
     vec![
+        // Installation
+        FieldSpec {
+            key: SERVICE_USER,
+            label: "Service user",
+            description: "User running the Cardano node, the signer service runs as this user to read its socket and keys",
+            presence: Presence::Required,
+            rules: vec![no_whitespace()],
+            default: None,
+        },
+        FieldSpec {
+            key: MITHRIL_DISTRIBUTION,
+            label: "Mithril distribution",
+            description: "Distribution of the Mithril signer to install: latest, unstable or a distribution version such as 2617.0",
+            presence: Presence::Required,
+            rules: vec![no_whitespace()],
+            default: Some("latest"),
+        },
+        FieldSpec {
+            key: MITHRIL_INSTALL_DIR,
+            label: "Mithril install directory",
+            description: "Directory where the signer binary is installed",
+            presence: Presence::Required,
+            rules: path_rules(),
+            default: Some("/opt/mithril"),
+        },
         // Cardano node
         FieldSpec {
             key: CARDANO_NODE_SOCKET_PATH,
@@ -110,8 +171,8 @@ pub fn signer_schema() -> Vec<FieldSpec> {
         FieldSpec {
             key: NETWORK_MAGIC,
             label: "Network magic",
-            description: "Magic number of the Cardano network, for the devnet and private networks",
-            presence: Presence::Optional,
+            description: "Magic number of the Cardano network",
+            presence: Presence::Required,
             rules: vec![integer_between(0, u64::MAX)],
             default: None,
         },
@@ -143,7 +204,7 @@ pub fn signer_schema() -> Vec<FieldSpec> {
         FieldSpec {
             key: RELAY_ENDPOINT,
             label: "Relay endpoint",
-            description: "Endpoint of the Mithril relay sending the signatures to the aggregator",
+            description: "Endpoint of the Mithril relay sending the signatures to the aggregator, required by the production deployment (mandatory on mainnet), empty only for a naive deployment on a test network",
             presence: Presence::Optional,
             rules: endpoint_rules(),
             default: None,
@@ -221,22 +282,92 @@ pub fn signer_schema() -> Vec<FieldSpec> {
             rules: vec![integer_between(1, u16::MAX as u64)],
             default: None,
         },
+        // DMQ node, always installed beside the block producer, the signer publishes its
+        // signatures to it
+        FieldSpec {
+            key: DMQ_VERSION,
+            label: "DMQ node version",
+            description: "Version of the DMQ node to install, a release of the dmq-node repository such as 0.8.0.0",
+            presence: Presence::Required,
+            rules: vec![no_whitespace()],
+            default: Some("0.8.0.0"),
+        },
+        FieldSpec {
+            key: DMQ_INSTALL_DIR,
+            label: "DMQ install directory",
+            description: "Directory where the DMQ node binary and its configuration and topology files are installed",
+            presence: Presence::Required,
+            rules: path_rules(),
+            default: Some("/opt/dmq"),
+        },
+        FieldSpec {
+            key: DMQ_NODE_SOCKET_PATH,
+            label: "DMQ node socket path",
+            description: "Path of the IPC socket of the DMQ node, read by the signer",
+            presence: Presence::Required,
+            rules: path_rules(),
+            default: Some("/dmq/ipc/node.socket"),
+        },
+        FieldSpec {
+            key: DMQ_NETWORK_MAGIC,
+            label: "DMQ network magic",
+            description: "Magic number of the DMQ network",
+            presence: Presence::Required,
+            rules: vec![integer_between(0, u64::MAX)],
+            default: None,
+        },
+        FieldSpec {
+            key: CARDANO_SHELLEY_GENESIS_FILE,
+            label: "Shelley genesis file",
+            description: "Path of the Shelley genesis file of the Cardano node, read by the DMQ node",
+            presence: Presence::Required,
+            rules: path_rules(),
+            default: None,
+        },
+        FieldSpec {
+            key: DMQ_HOST_ADDR,
+            label: "DMQ host address",
+            description: "Internal IP address of the block producer, the DMQ node listens on it",
+            presence: Presence::Required,
+            rules: vec![ip_address()],
+            default: None,
+        },
+        FieldSpec {
+            key: DMQ_PORT,
+            label: "DMQ port",
+            description: "Listening port of the DMQ node",
+            presence: Presence::Required,
+            rules: vec![integer_between(1, u16::MAX as u64)],
+            default: Some(DEFAULT_DMQ_PORT),
+        },
+        FieldSpec {
+            key: DMQ_RELAY_PEERS,
+            label: "DMQ relay peers",
+            description: "DMQ nodes of the relays of the block producer, by internal address, as comma-separated host:port, e.g. 192.168.1.30:6161, empty when they are not set up yet: the DMQ node then has no peer",
+            presence: Presence::Optional,
+            rules: vec![host_port_list()],
+            default: None,
+        },
     ]
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::schema::{FieldError, check_store};
-    use crate::store::{Origin, Store};
+    use crate::schema::{FieldError, apply_defaults, check_store};
+    use crate::store::{Entry, Origin, Store};
 
     use super::*;
 
     fn valid_store() -> Store {
         let mut store = Store::default();
         for (key, value) in [
+            (SERVICE_USER, "cardano"),
+            (MITHRIL_DISTRIBUTION, "latest"),
+            (MITHRIL_INSTALL_DIR, "/opt/mithril"),
             (CARDANO_NODE_SOCKET_PATH, "/ipc/node.socket"),
             (DB_DIRECTORY, "/cardano/db"),
             (NETWORK, "preview"),
+            (NETWORK_MAGIC, "2"),
             (KES_SECRET_KEY_PATH, "/cardano/keys/kes.skey"),
             (OPERATIONAL_CERTIFICATE_PATH, "/cardano/keys/node.cert"),
             (
@@ -248,10 +379,31 @@ mod tests {
             (DATA_STORES_DIRECTORY, "/opt/mithril/stores"),
             (RUN_INTERVAL, "60000"),
             (ENABLE_METRICS_SERVER, "true"),
+            (DMQ_VERSION, "0.8.0.0"),
+            (DMQ_INSTALL_DIR, "/opt/dmq"),
+            (DMQ_NODE_SOCKET_PATH, "/dmq/ipc/node.socket"),
+            (DMQ_NETWORK_MAGIC, "2147483650"),
+            (
+                CARDANO_SHELLEY_GENESIS_FILE,
+                "/cardano/config/shelley-genesis.json",
+            ),
+            (DMQ_HOST_ADDR, "192.168.1.60"),
+            (DMQ_PORT, "6161"),
         ] {
             store.set(key, value, Origin::Guessed);
         }
         store
+    }
+
+    fn default_value(key: &str) -> Option<Entry> {
+        apply_defaults(&signer_schema(), Store::default()).get(key).cloned()
+    }
+
+    fn default_entry(value: &str) -> Option<Entry> {
+        Some(Entry {
+            value: value.to_string(),
+            origin: Origin::Default,
+        })
     }
 
     #[test]
@@ -279,6 +431,276 @@ mod tests {
                 Ok(()),
                 check_store(&signer_schema(), &store),
                 "{adapter_type}"
+            );
+        }
+    }
+
+    #[test]
+    fn network_magic_is_required() {
+        let mut store = valid_store();
+        store.unset(NETWORK_MAGIC);
+
+        assert_eq!(
+            Err(vec![FieldError::new(
+                NETWORK_MAGIC,
+                "Network magic is required"
+            )]),
+            check_store(&signer_schema(), &store)
+        );
+    }
+
+    #[test]
+    fn service_user_is_required() {
+        let mut store = valid_store();
+        store.unset(SERVICE_USER);
+
+        assert_eq!(
+            Err(vec![FieldError::new(
+                SERVICE_USER,
+                "Service user is required"
+            )]),
+            check_store(&signer_schema(), &store)
+        );
+    }
+
+    #[test]
+    fn service_user_rejects_whitespace() {
+        let mut store = valid_store();
+        store.set(SERVICE_USER, "cardano node", Origin::User);
+
+        assert_eq!(
+            Err(vec![FieldError::new(
+                SERVICE_USER,
+                "'cardano node' contains whitespace"
+            )]),
+            check_store(&signer_schema(), &store)
+        );
+    }
+
+    #[test]
+    fn mithril_distribution_defaults_to_latest() {
+        assert_eq!(default_entry("latest"), default_value(MITHRIL_DISTRIBUTION));
+    }
+
+    #[test]
+    fn mithril_distribution_accepts_latest_unstable_and_distribution_versions() {
+        for distribution in ["latest", "unstable", "2617.0", "2603.1-pre"] {
+            let mut store = valid_store();
+            store.set(MITHRIL_DISTRIBUTION, distribution, Origin::User);
+
+            assert_eq!(
+                Ok(()),
+                check_store(&signer_schema(), &store),
+                "{distribution}"
+            );
+        }
+    }
+
+    #[test]
+    fn mithril_distribution_rejects_whitespace() {
+        let mut store = valid_store();
+        store.set(MITHRIL_DISTRIBUTION, "2617.0 ", Origin::User);
+
+        assert_eq!(
+            Err(vec![FieldError::new(
+                MITHRIL_DISTRIBUTION,
+                "'2617.0 ' contains whitespace"
+            )]),
+            check_store(&signer_schema(), &store)
+        );
+    }
+
+    mod install_directories {
+        use super::*;
+
+        #[test]
+        fn default_to_the_directories_of_the_manual() {
+            assert_eq!(
+                (default_entry("/opt/mithril"), default_entry("/opt/dmq")),
+                (
+                    default_value(MITHRIL_INSTALL_DIR),
+                    default_value(DMQ_INSTALL_DIR)
+                )
+            );
+        }
+
+        #[test]
+        fn mithril_install_dir_is_required() {
+            let mut store = valid_store();
+            store.unset(MITHRIL_INSTALL_DIR);
+
+            assert_eq!(
+                Err(vec![FieldError::new(
+                    MITHRIL_INSTALL_DIR,
+                    "Mithril install directory is required"
+                )]),
+                check_store(&signer_schema(), &store)
+            );
+        }
+
+        #[test]
+        fn dmq_install_dir_is_required() {
+            let mut store = valid_store();
+            store.unset(DMQ_INSTALL_DIR);
+
+            assert_eq!(
+                Err(vec![FieldError::new(
+                    DMQ_INSTALL_DIR,
+                    "DMQ install directory is required"
+                )]),
+                check_store(&signer_schema(), &store)
+            );
+        }
+
+        #[test]
+        fn accept_other_absolute_directories() {
+            let mut store = valid_store();
+            store.set(MITHRIL_INSTALL_DIR, "/srv/mithril", Origin::User);
+            store.set(DMQ_INSTALL_DIR, "/srv/dmq", Origin::User);
+
+            assert_eq!(Ok(()), check_store(&signer_schema(), &store));
+        }
+
+        #[test]
+        fn reject_a_relative_directory_or_a_directory_with_a_whitespace() {
+            for key in [MITHRIL_INSTALL_DIR, DMQ_INSTALL_DIR] {
+                for value in ["opt/mithril", "/opt/my mithril"] {
+                    let mut store = valid_store();
+                    store.set(key, value, Origin::User);
+
+                    assert!(
+                        check_store(&signer_schema(), &store).is_err(),
+                        "{key}={value} must be rejected"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn are_in_the_installation_and_dmq_node_groups() {
+            let keys: Vec<&str> = signer_schema().iter().map(|field| field.key).collect();
+            let position = |key| keys.iter().position(|k| *k == key).unwrap();
+
+            assert_eq!(
+                position(MITHRIL_DISTRIBUTION) + 1,
+                position(MITHRIL_INSTALL_DIR)
+            );
+            assert_eq!(position(DMQ_VERSION) + 1, position(DMQ_INSTALL_DIR));
+        }
+    }
+
+    mod dmq_node {
+        use super::*;
+
+        /// Store with every value of the DMQ node set, the optional relay peers included
+        fn dmq_store() -> Store {
+            let mut store = valid_store();
+            store.set(
+                DMQ_RELAY_PEERS,
+                "192.168.1.30:6161,192.168.1.31:6161",
+                Origin::Guessed,
+            );
+            store
+        }
+
+        #[test]
+        fn defaults_install_the_dmq_node_version_on_its_socket_and_port() {
+            assert_eq!(
+                (
+                    default_entry("0.8.0.0"),
+                    default_entry("/dmq/ipc/node.socket"),
+                    default_entry("6161"),
+                ),
+                (
+                    default_value(DMQ_VERSION),
+                    default_value(DMQ_NODE_SOCKET_PATH),
+                    default_value(DMQ_PORT),
+                )
+            );
+        }
+
+        #[test]
+        fn every_dmq_value_but_the_relay_peers_is_required() {
+            for (key, label) in [
+                (DMQ_VERSION, "DMQ node version"),
+                (DMQ_INSTALL_DIR, "DMQ install directory"),
+                (DMQ_NODE_SOCKET_PATH, "DMQ node socket path"),
+                (DMQ_NETWORK_MAGIC, "DMQ network magic"),
+                (CARDANO_SHELLEY_GENESIS_FILE, "Shelley genesis file"),
+                (DMQ_HOST_ADDR, "DMQ host address"),
+                (DMQ_PORT, "DMQ port"),
+            ] {
+                let mut store = valid_store();
+                store.unset(key);
+
+                assert_eq!(
+                    Err(vec![FieldError::new(key, &format!("{label} is required"))]),
+                    check_store(&signer_schema(), &store),
+                    "{key}"
+                );
+            }
+        }
+
+        #[test]
+        fn the_relay_peers_are_optional() {
+            let store = valid_store();
+
+            assert_eq!(None, store.get(DMQ_RELAY_PEERS));
+            assert_eq!(Ok(()), check_store(&signer_schema(), &store));
+        }
+
+        #[test]
+        fn accepts_a_store_with_every_dmq_value_set() {
+            assert_eq!(Ok(()), check_store(&signer_schema(), &dmq_store()));
+        }
+
+        #[test]
+        fn rejects_invalid_dmq_values() {
+            for (key, value) in [
+                (DMQ_VERSION, "0.8.0.0 "),
+                (DMQ_NODE_SOCKET_PATH, "dmq/node.socket"),
+                (DMQ_NETWORK_MAGIC, "-1"),
+                (CARDANO_SHELLEY_GENESIS_FILE, "shelley-genesis.json"),
+                (DMQ_HOST_ADDR, "bp.example.com"),
+                (DMQ_PORT, "0"),
+                (DMQ_PORT, "65536"),
+                (DMQ_RELAY_PEERS, "192.168.1.30"),
+            ] {
+                let mut store = dmq_store();
+                store.set(key, value, Origin::User);
+
+                assert!(
+                    check_store(&signer_schema(), &store).is_err(),
+                    "{key}={value} must be rejected"
+                );
+            }
+        }
+
+        #[test]
+        fn dmq_relay_peers_accepts_one_and_several_peers() {
+            for peers in ["192.168.1.30:6161", "192.168.1.30:6161,relay2.example.com:6162"] {
+                let mut store = dmq_store();
+                store.set(DMQ_RELAY_PEERS, peers, Origin::User);
+
+                assert_eq!(Ok(()), check_store(&signer_schema(), &store), "{peers}");
+            }
+        }
+
+        #[test]
+        fn dmq_relay_peers_rejects_whitespace() {
+            let mut store = dmq_store();
+            store.set(
+                DMQ_RELAY_PEERS,
+                "192.168.1.30:6161, 192.168.1.31:6161",
+                Origin::User,
+            );
+
+            assert_eq!(
+                Err(vec![FieldError::new(
+                    DMQ_RELAY_PEERS,
+                    "'192.168.1.30:6161, 192.168.1.31:6161' is not a comma-separated list of host:port: ' 192.168.1.31' is not an IPv4 address or a DNS name"
+                )]),
+                check_store(&signer_schema(), &store)
             );
         }
     }
