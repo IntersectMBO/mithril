@@ -44,13 +44,11 @@ Follow the [Set up the Mithril relay node](./relay-node.md) page before running 
 
 On the **Cardano block producer** machine:
 
-1. Download the `mithril-setup` binary of the [latest distribution](https://github.com/IntersectMBO/mithril/releases/latest) (_replace **DISTRIBUTION_VERSION** with the version of the distribution, for example `2650.0`_):
+1. Install the `mithril-setup` binary of the [latest distribution](https://github.com/IntersectMBO/mithril/releases/latest) in the current directory:
 
    ```bash
-   curl --fail -sSL https://github.com/IntersectMBO/mithril/releases/download/**DISTRIBUTION_VERSION**/mithril-**DISTRIBUTION_VERSION**-linux-x64.tar.gz | tar -xzf - mithril-setup
+   curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/IntersectMBO/mithril/refs/heads/main/mithril-install.sh | sh -s -- -c mithril-setup -d latest -p "$(pwd)"
    ```
-
-   On an ARM machine, replace `linux-x64` with `linux-arm64`.
 
 2. Run the command, check the values in the table, then press `Ctrl+S` and `Enter`:
 
