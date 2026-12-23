@@ -36,7 +36,7 @@ Follow the [Set up the Mithril relay node](./relay-node.md) page before running 
 
 ## Prerequisites
 
-- Run the setup on the **Cardano block producer** machine, while the Cardano node is running: the command reads the settings of the node from its running process. For the **naive** deployment (testnet only), run it on the **Cardano relay** machine.
+- Run the setup on the **Cardano block producer** machine, while the Cardano node is running: the command reads the settings of the node from its running process.
 - The Cardano node runs as a **stake pool**, with the pool's `operational certificate` and `KES secret key` files.
 - The machine runs Linux, with `systemd`, `sudo`, `curl`, `tar` and `jq` (version 1.6+, install it with `apt install jq`).
 
@@ -93,7 +93,7 @@ The description of the selected value and the available keys are shown below the
 Check these values in particular:
 
 - **Aggregator endpoint**: the command selects the first Mithril network running on your Cardano network. Check that it is the network you want to join in the [Mithril networks](../../getting-started/network-configurations.md) table.
-- **Relay endpoint**: never prefilled. For the **production** deployment, enter the endpoint of your Mithril relay, for example `http://192.168.1.50:3132`. For the **naive** deployment, leave it empty.
+- **Relay endpoint**: never prefilled. Enter the endpoint of your Mithril relay, for example `http://192.168.1.50:3132`.
 - **DMQ host address**: the **internal** IP address the DMQ node listens on, prefilled with the address of the Cardano node. It is left empty when the Cardano node listens on every interface: enter the internal IP address of the block producer machine.
 - **DMQ relay peers**: the DMQ nodes of your relays, prefilled with the addresses of the relays found in the topology of the Cardano node, on the default DMQ port `6161`. Check that they match the DMQ nodes of your relays. If you leave it empty, the DMQ node is installed without any peer until you set them.
 - **Enable metrics server**: `true` by default, with the metrics server listening on `0.0.0.0:9090`. Make sure that this port is not reachable from the internet, or set the value to `false`.
