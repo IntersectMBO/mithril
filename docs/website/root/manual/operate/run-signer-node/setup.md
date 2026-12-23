@@ -132,7 +132,7 @@ The `./mithril-signer-setup.sh install` command:
 2. Asks for your `sudo` password: only the commands that change the system run as root
 3. Downloads the latest Mithril signer and the DMQ node version set in the script
 4. Installs them in `/opt/mithril` and `/opt/dmq`, and writes their `systemd` services and the configuration of the DMQ node
-5. Starts the DMQ node, then the Mithril signer.
+5. Starts the DMQ node service, then the Mithril signer service.
 
 The script ends with the status of both services and the steps left to do on the relay side.
 
