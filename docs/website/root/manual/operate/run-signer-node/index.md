@@ -62,8 +62,12 @@ The **Mithril signer** uses your Cardano `operational certificate` and `KES secr
 
 Find the page for what you want to do:
 
+<div className="goal-table">
+
 | Quick setup                                   | Advanced setup                                  | Relay setup (production)                    | Resource usage                    | Deployment check                  | Upgrades and changes                                    |
 | --------------------------------------------- | ----------------------------------------------- | ------------------------------------------- | --------------------------------- | --------------------------------- | ------------------------------------------------------- |
 | [**Command guide →**](./setup.md#quick-setup) | [**Expert section →**](./setup.md#expert-setup) | [**Mithril relay node →**](./relay-node.md) | [**Footprint →**](./footprint.md) | [**Verification →**](./verify.md) | [**Operate the nodes →**](./setup.md#operate-the-nodes) |
+
+</div>
 
 <DocCardList />

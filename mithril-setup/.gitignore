@@ -3,3 +3,5 @@ target/
 mithril-setup
 .DS_Store
 stores
+doc-gif-scripts/fake-node/cardano-node
+doc-gif-scripts/out/

@@ -451,6 +451,40 @@ a.menu__link {
   text-decoration: none !important;
 }
 
+/* Table with a row of goals and a row of links: when its column is narrow, a goal and its link per line */
+.goal-table {
+  container-type: inline-size;
+}
+
+@container (max-width: 720px) {
+  .goal-table table {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-auto-flow: dense;
+    border-top: 1px solid var(--ifm-table-border-color);
+  }
+
+  .goal-table thead,
+  .goal-table tbody,
+  .goal-table tr {
+    display: contents;
+  }
+
+  .goal-table th,
+  .goal-table td {
+    border-width: 0 0 1px;
+    text-align: left;
+  }
+
+  .goal-table th {
+    grid-column: 1;
+  }
+
+  .goal-table td {
+    grid-column: 2;
+  }
+}
+
 .theme-edit-this-page {
   display: flex;
   align-items: center;
