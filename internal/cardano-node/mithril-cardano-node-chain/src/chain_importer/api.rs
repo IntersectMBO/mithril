@@ -16,6 +16,11 @@ use mithril_common::entities::{
 pub trait ChainDataImporter: Send + Sync {
     /// Import data stored on the chain up to the given beacon into the system
     async fn import(&self, up_to_beacon: BlockNumber) -> StdResult<()>;
+
+    /// Finish computing range roots when the raw blocks through the beacon are already stored.
+    async fn import_block_range_roots(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
+        self.import(up_to_beacon).await
+    }
 }
 
 /// Cardano chain data store
@@ -28,8 +33,11 @@ pub trait ChainDataStore: Send + Sync {
     /// Get the highest stored block range root bounds
     async fn get_highest_block_range(&self) -> StdResult<Option<BlockRange>>;
 
-    /// Get the highest stored legacy block range root bounds
+    /// Get the last completed legacy range, including ranges with no transactions.
     async fn get_highest_legacy_block_range(&self) -> StdResult<Option<BlockRange>>;
+
+    /// Record progress through a trailing empty legacy range without creating a Merkle root.
+    async fn mark_empty_legacy_block_range(&self, range: BlockRange) -> StdResult<()>;
 
     /// Store the given blocks and their transactions
     async fn store_blocks_and_transactions(

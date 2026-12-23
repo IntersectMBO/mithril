@@ -64,8 +64,11 @@ impl ChainDataStore for AggregatorCardanoChainDataRepository {
     }
 
     async fn get_highest_legacy_block_range(&self) -> StdResult<Option<BlockRange>> {
-        let record = self.inner.retrieve_highest_legacy_block_range_root().await?;
-        Ok(record.map(|record| record.range))
+        self.inner.last_completed_legacy_range()
+    }
+
+    async fn mark_empty_legacy_block_range(&self, range: BlockRange) -> StdResult<()> {
+        self.inner.mark_empty_legacy_block_range(range)
     }
 
     async fn store_blocks_and_transactions(
@@ -258,7 +261,7 @@ mod tests {
                 vec!["tx_hash-3", "tx_hash-4"],
             ),
         ];
-        let up_to_block_number = BlockNumber(1000);
+        let up_to_block_number = blocks.last().unwrap().block_number;
         let transactions = into_transactions(&blocks);
 
         let (importer, repository) = {

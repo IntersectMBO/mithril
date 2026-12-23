@@ -45,23 +45,30 @@ impl ChainDataImporterByChunk {
 #[async_trait]
 impl ChainDataImporter for ChainDataImporterByChunk {
     async fn import(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
-        let mut intermediate_up_to = self
-            .highest_stored_block_number_getter
-            .get()
-            .await?
-            .unwrap_or(BlockNumber(0));
+        let highest_stored = self.highest_stored_block_number_getter.get().await?;
+        if highest_stored.is_some_and(|number| number >= up_to_beacon) {
+            return self.import_block_range_roots(up_to_beacon).await;
+        }
 
-        while intermediate_up_to < up_to_beacon {
+        let mut intermediate_up_to = highest_stored.unwrap_or(BlockNumber(0));
+
+        // An empty store still needs a scan when the requested beacon is block zero.
+        loop {
             let next_up_to = (intermediate_up_to + self.chunk_size).min(up_to_beacon);
             debug!(
                 self.logger,
                 "Running Transactions import between block '{intermediate_up_to}' and '{next_up_to}'";
             );
             self.wrapped_importer.import(next_up_to).await?;
+            if next_up_to == up_to_beacon {
+                return Ok(());
+            }
             intermediate_up_to = next_up_to;
         }
+    }
 
-        Ok(())
+    async fn import_block_range_roots(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
+        self.wrapped_importer.import_block_range_roots(up_to_beacon).await
     }
 }
 
@@ -100,7 +107,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_import_nothing_to_do_when_highest_block_number_lower_or_equal_up_to_beacon() {
+    async fn test_import_only_range_roots_when_raw_blocks_reach_or_exceed_the_beacon() {
         let highest_block_number = BlockNumber(10);
         let chunk_size = BlockNumber(5);
 
@@ -108,6 +115,13 @@ mod tests {
             create_highest_stored_block_number_getter_mock(highest_block_number);
         let mut wrapped_importer = MockChainDataImporter::new();
         wrapped_importer.expect_import().never();
+        for beacon in [highest_block_number, highest_block_number - 1] {
+            wrapped_importer
+                .expect_import_block_range_roots()
+                .with(eq(beacon))
+                .once()
+                .returning(|_| Ok(()));
+        }
 
         let importer = ChainDataImporterByChunk::new(
             highest_transaction_block_number_getter,
@@ -134,7 +148,7 @@ mod tests {
             mock.expect_get().returning(move || Ok(highest_block_number));
             mock
         });
-        let wrapped_importer = create_chain_data_importer_mock(vec![up_to_beacon]);
+        let wrapped_importer = create_chain_data_importer_mock(vec![BlockNumber(0), up_to_beacon]);
 
         let importer = ChainDataImporterByChunk::new(
             highest_transaction_block_number_getter,
@@ -143,6 +157,7 @@ mod tests {
             TestLogger::stdout(),
         );
 
+        importer.import(BlockNumber(0)).await.unwrap();
         importer.import(up_to_beacon).await.unwrap();
     }
 
