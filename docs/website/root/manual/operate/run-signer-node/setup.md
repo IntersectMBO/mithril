@@ -139,7 +139,10 @@ The script ends with the status of both services and the steps left to do on the
 :::caution
 
 The setup script installs the `mithril-signer` and `dmq-bp` services.
-If a Mithril signer already runs under another service name, for example `cnode-mithril-signer`, stop and disable that service first, so that only one Mithril signer runs.
+If a Mithril signer or a DMQ node already runs on the machine, for example under the `cnode-mithril-signer` service name, before running the script:
+
+- stop and disable their services, so that only one Mithril signer runs and the port of the DMQ node (`DMQ_PORT`, `6161` by default) is free for the `dmq-bp` service
+- set `DATA_STORES_DIRECTORY` at the top of the script to the stores directory of your current Mithril signer, otherwise the new Mithril signer starts from empty stores and loses its registration for about 2 epochs.
 
 :::
 
