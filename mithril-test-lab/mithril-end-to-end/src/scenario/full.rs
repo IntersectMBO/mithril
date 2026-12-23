@@ -242,6 +242,13 @@ impl FullScenario {
         let protocol_parameters_activation_epoch = self
             .update_network_protocol_parameters(aggregator, infrastructure, target_epoch)
             .await?;
+
+        // Start the transaction load of the Leios mode after the last transaction written on chain by the scenario:
+        // the load delays the other transactions, which would break the timing of the steps above
+        if infrastructure.use_leios() && aggregator.is_leader() {
+            self.toolkit.exec.generate_load(infrastructure.devnet()).await?;
+        }
+
         target_epoch = protocol_parameters_activation_epoch
             + Self::EPOCHS_TO_WAIT_AFTER_PROTOCOL_PARAMETERS_ACTIVATION;
         self.toolkit.wait.for_aggregator_at_target_epoch(
@@ -533,6 +540,17 @@ impl FullScenario {
                     infrastructure.signers().len(),
                 )
                 .await?;
+            if aggregator.is_leader() {
+                self.toolkit
+                    .check
+                    .cardano_database
+                    .restored_node_follows_the_chain(
+                        infrastructure.devnet(),
+                        &client.cardano_database_v2_download_dir(),
+                        aggregator.chain_observer().as_ref(),
+                    )
+                    .await?;
+            }
         }
 
         // Verify that Cardano transactions artifacts are produced and signed correctly
