@@ -29,8 +29,8 @@ The `mithril-setup signer` command sets up the **Mithril signer** and the **DMQ 
 :::info
 
 For the **production** deployment, the command does not set up the relay side: the **Mithril relay** and the **DMQ node** of each **Cardano relay**.
-For now, the relay side is set up manually.
-Follow the [Set up the Mithril relay node](./relay-node.md) page before running the command, otherwise some values are missing, such as the endpoint of your Mithril relay.
+For now, set up the relay side manually with the [Set up the Mithril relay node](./relay-node.md) page.
+The command can't detect the endpoint of your Mithril relay: enter it in the **Relay endpoint** value, for example `http://192.168.1.50:3132`.
 
 :::
 
