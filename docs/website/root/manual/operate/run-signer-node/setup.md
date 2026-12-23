@@ -64,7 +64,9 @@ On the **Cardano block producer** machine:
    ./mithril-signer-setup.sh install
    ```
 
-4. Verify your deployment by following the [Verify the Mithril signer deployment](./verify.md) page.
+4. Allow the incoming traffic on the port of the DMQ node (`6161` by default) from your relays only, as described in the [Firewall configuration](#firewall-configuration) section.
+
+5. Verify your deployment by following the [Verify the Mithril signer deployment](./verify.md) page.
 
 The following sections detail each step.
 
