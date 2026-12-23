@@ -244,14 +244,14 @@ Or, with the binary already built:
 
 The setup:
 
-1. Discovers the Cardano nodes running locally and reads the configuration of the block producer node.
-2. Fills in the Mithril values from the targeted Cardano network (aggregator endpoint, era reader, run interval, etc.).
+1. Discovers the Cardano nodes running locally and reads the configuration of the block producer node, including its Shelley genesis file.
+2. Fills in the Mithril values from the targeted Cardano network (aggregator endpoint, era reader, run interval, etc.) and the values of the DMQ node of the block producer (version, network magic, etc.).
 3. Opens a table with all the pre-filled values, for you to review:
    - Select a value with the `↑`/`↓` arrow keys.
    - Press `Enter` to edit it, then `Enter` again to save it, or `Esc` to cancel. Saving an empty value unsets it.
    - Move to the `Continue` button (or press `Ctrl+S`) and press `Enter` to generate the setup.
    - Press `Esc` to move to the `Abort` button, or `Ctrl+C` to abort at any time.
-4. 🚧 **Work in progress** 🚧 Displays the command to run the Mithril signer.
+4. Writes the `mithril-signer-setup.sh` setup script in the current directory, and displays the command to run it.
 
 :::info
 
@@ -270,6 +270,76 @@ The discovery of the Cardano node fails if:
 - the block producer uses a configuration not handled by Mithril yet, such as a KES agent, a bulk credentials file or a non-producing node
 
 The reason is then shown in a popup, and the table opens with the values that could not be discovered left for you to fill in.
+
+:::
+
+## Running the setup script
+
+The setup script installs, on the machine of the block producer:
+
+- the Mithril signer, as the `mithril-signer` systemd service
+- the DMQ node of the block producer, as the `dmq-bp` systemd service.
+
+The reviewed values are written at the top of the script, in a block of shell variables. Review them, change them if needed, then run the script:
+
+<Tabs groupId="system" queryString>
+  <TabItem value="linux-mac" label="Linux / Mac">
+  ```bash
+  ./mithril-signer-setup.sh install
+  ```
+  </TabItem>
+</Tabs>
+
+The script:
+
+1. Asks once for the `sudo` password: only the commands that change the system run as root, the downloads and their checks run as the user running the script. The script can also be run as root.
+2. Downloads the Mithril signer of the selected distribution and the DMQ node, and checks them, before stopping any running service.
+3. Installs the binaries in the Mithril and DMQ install directories (`/opt/mithril` and `/opt/dmq` by default).
+4. Writes the values of the signer in the `mithril-signer.env` file of the Mithril install directory, loaded by the signer service with `EnvironmentFile`, and the configuration and topology of the DMQ node in the DMQ install directory.
+5. Writes the systemd services, run by the service user, then (re)starts them and prints their status.
+
+The script can be run again: it upgrades the binaries, rewrites the services from the values at the top of the script and restarts them.
+
+:::info
+
+Edit the values at the top of the script rather than the `mithril-signer.env` file: it is rewritten on each install, the previous one being kept as `mithril-signer.env.previous`.
+
+:::
+
+To install binaries you provide instead of downloading them, for example on an architecture other than `x86_64` for the DMQ node:
+
+<Tabs groupId="system" queryString>
+  <TabItem value="linux-mac" label="Linux / Mac">
+  ```bash
+  ./mithril-signer-setup.sh install \
+    --mithril-signer-binary-location /path/to/mithril-signer \
+    --dmq-binary-location /path/to/dmq-node
+  ```
+  </TabItem>
+</Tabs>
+
+To stop and disable the services, and remove their systemd units:
+
+<Tabs groupId="system" queryString>
+  <TabItem value="linux-mac" label="Linux / Mac">
+  ```bash
+  ./mithril-signer-setup.sh uninstall
+  ```
+  </TabItem>
+</Tabs>
+
+The binaries and files of the install directories, and the signer stores, are kept.
+
+Display the help of the script with `./mithril-signer-setup.sh --help`.
+
+:::warning
+
+At the end of the install, the script warns when:
+
+- the relay endpoint is not set: the signer then contacts the aggregator directly from the block producer machine. The production deployment, required on `mainnet`, goes through a [Mithril relay](../../operate/run-signer-node/relay-node.md#set-up-the-mithril-relay)
+- the DMQ relay peers are not set: the DMQ node then runs without any peer.
+
+It also lists what is left to do for the DMQ node: set up the DMQ node of each of your relays, allow the incoming traffic on the DMQ port from your relays only, and declare the DMQ node of your relays as a ledger peer. See the [DMQ node setup](../../operate/run-signer-node/relay-node.md#set-up-the-dmq-node-beta) and its [firewall configuration](../../operate/run-signer-node/setup.md#firewall-configuration).
 
 :::
 
