@@ -44,6 +44,15 @@ Below is the schema of the **production** deployment on mainnet:
 and the schema of the **naive** deployment specifically for `testnets`:
 [![Naive Mithril Signer Deployment Model](../images/signer-deployment-naive.jpg)](../images/signer-deployment-naive.jpg)
 
+The pages to follow depend on the deployment:
+
+| Deployment                               | **Cardano block producer** machine                 | **Cardano relay** machine                                                      |
+| ---------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------ |
+| **Production** (`mainnet` and `testnet`) | [**Set up the Mithril signer node →**](./setup.md) | [**Set up the Mithril relay node →**](./relay-node.md)                         |
+| **Naive** (`testnet` only)               | Nothing to set up                                  | [**Set up the Mithril signer node (Expert setup) →**](./setup.md#expert-setup) |
+
+In both deployments, check your Mithril signer with the [Verify the Mithril signer deployment](./verify.md) page.
+
 :::danger
 
 On `mainnet`, you must **never** copy the `KES secret key` from the **Cardano block producer** machine!
