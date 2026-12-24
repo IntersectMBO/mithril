@@ -229,15 +229,70 @@ mod tests {
     use mithril_cardano_node_chain::chain_importer::{CardanoChainDataImporter, ChainDataImporter};
     use mithril_cardano_node_chain::entities::ScannedBlock;
     use mithril_cardano_node_chain::test::double::DumbBlockScanner;
+    use mithril_common::crypto_helper::MKTreeStoreInMemory;
+    use mithril_common::entities::BlockNumberOffset;
+    use mithril_common::signable_builder::{
+        CardanoBlocksTransactionsSignableBuilder, SignableBuilder,
+    };
     use mithril_common::temp_dir_create;
 
     use crate::database::test_helper::cardano_tx_db_connection_builder;
+    use crate::services::AggregatorChainDataImporter;
     use crate::test::TestLogger;
 
     use super::*;
 
     fn into_transactions(blocks: &[ScannedBlock]) -> Vec<CardanoTransaction> {
         blocks.iter().flat_map(|b| b.clone().into_transactions()).collect()
+    }
+
+    #[tokio::test]
+    async fn caching_a_complete_range_preserves_partial_beacon_messages() {
+        let db = temp_dir_create!().join("test.db");
+        let pool = cardano_tx_db_connection_builder(&db).build_pool(1).unwrap();
+        let repository = Arc::new(AggregatorCardanoChainDataRepository::new(Arc::new(pool)));
+        let blocks = (45..=59)
+            .map(|height| {
+                CardanoBlockWithTransactions::new(
+                    format!("{height:064x}"),
+                    BlockNumber(height),
+                    SlotNumber(height),
+                    vec![format!("tx-{height}")],
+                )
+            })
+            .collect();
+        repository.store_blocks_and_transactions(blocks).await.unwrap();
+
+        let importer = Arc::new(CardanoChainDataImporter::new(
+            Arc::new(DumbBlockScanner::new()),
+            repository.clone(),
+            TestLogger::stdout(),
+        ));
+        let builder = CardanoBlocksTransactionsSignableBuilder::<MKTreeStoreInMemory>::new(
+            Arc::new(AggregatorChainDataImporter::new(importer.clone())),
+            repository.clone(),
+        );
+        let mut messages = Vec::new();
+        for height in 45..59 {
+            let beacon = (BlockNumber(height), BlockNumberOffset(0));
+            messages.push((
+                beacon,
+                builder.compute_protocol_message(beacon).await.unwrap(),
+            ));
+        }
+
+        assert_eq!(None, repository.get_highest_block_range().await.unwrap());
+        importer.import(BlockNumber(59)).await.unwrap();
+        assert_eq!(
+            Some(BlockRange::from_block_number(BlockNumber(45))),
+            repository.get_highest_block_range().await.unwrap()
+        );
+        for (beacon, expected) in messages {
+            assert_eq!(
+                expected,
+                builder.compute_protocol_message(beacon).await.unwrap()
+            );
+        }
     }
 
     #[tokio::test]
