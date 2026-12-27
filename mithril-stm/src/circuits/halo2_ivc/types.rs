@@ -183,6 +183,60 @@ impl StepCounter {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CertificateProofBytes(Vec<u8>);
+
+impl CertificateProofBytes {
+    pub(crate) fn from_certificate_circuit_proof_bytes(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) fn empty() -> Self {
+        Self(Vec::new())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn garbage(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+/// Provisional recursive proof-byte wrapper until `IvcProof` is wired end-to-end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct IvcProofBytes(#[serde(with = "serde_bytes")] Vec<u8>);
+
+impl IvcProofBytes {
+    pub(crate) fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) fn empty() -> Self {
+        Self(Vec::new())
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<u8> {
+        self.0
+    }
+}
+
 #[cfg(test)]
 mod protocol_message_preimage_tests {
     use proptest::prelude::*;
@@ -372,59 +426,5 @@ mod protocol_message_preimage_tests {
                 ),
             );
         }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CertificateProofBytes(Vec<u8>);
-
-impl CertificateProofBytes {
-    pub(crate) fn from_certificate_circuit_proof_bytes(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    pub(crate) fn empty() -> Self {
-        Self(Vec::new())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn garbage(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
-    pub(crate) fn into_vec(self) -> Vec<u8> {
-        self.0
-    }
-}
-
-/// Provisional recursive proof-byte wrapper until `IvcProof` is wired end-to-end.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct IvcProofBytes(#[serde(with = "serde_bytes")] Vec<u8>);
-
-impl IvcProofBytes {
-    pub(crate) fn new(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    pub(crate) fn empty() -> Self {
-        Self(Vec::new())
-    }
-
-    pub(crate) fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub(crate) fn into_vec(self) -> Vec<u8> {
-        self.0
     }
 }

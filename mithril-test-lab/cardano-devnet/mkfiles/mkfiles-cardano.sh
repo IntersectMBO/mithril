@@ -174,6 +174,14 @@ cat > "${ARTIFACTS_DIR_TEMP}/snapshot-converter-config.json" <<EOF
 }
 EOF
 
+# Add the Dijkstra genesis file, mandatory since cardano-node 12.0.0 even without a hard fork to Dijkstra
+if [ "$(version_lt ${CARDANO_NODE_VERSION_RELEASE} 12.0.0)" = "false" ]; then
+  cp $SCRIPT_DIRECTORY/configuration/12.0/dijkstra-test-genesis.json "${ARTIFACTS_DIR_TEMP}/genesis.dijkstra.json"
+  echo "DijkstraGenesisFile: shelley/genesis.dijkstra.json" >> "${ARTIFACTS_DIR_TEMP}/configuration.yaml"
+  cat ${ARTIFACTS_DIR_TEMP}/snapshot-converter-config.json | jq --arg dijkstra_genesis_hash "$($CARDANO_CLI hash genesis-file --genesis ${ARTIFACTS_DIR_TEMP}/genesis.dijkstra.json)" '. + {DijkstraGenesisFile: "shelley/genesis.dijkstra.json", DijkstraGenesisHash: $dijkstra_genesis_hash}' > ${ARTIFACTS_DIR_TEMP}/snapshot-converter-config.json.tmp
+  mv ${ARTIFACTS_DIR_TEMP}/snapshot-converter-config.json.tmp ${ARTIFACTS_DIR_TEMP}/snapshot-converter-config.json
+fi
+
 # Step 2: Dispatch artifacts in the correct directories
 
 ## Copy the configuration files

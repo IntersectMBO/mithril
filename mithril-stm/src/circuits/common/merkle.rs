@@ -69,7 +69,7 @@ impl<D: Digest> TryFrom<&StmMerklePath<D>> for MerklePath {
             let bytes: [u8; 32] = value.as_slice().try_into().map_err(|_| {
                 MerklePathAdapterError::InvalidDigestLength {
                     expected: 32,
-                    actual: value.as_slice().len(),
+                    actual: value.len(),
                 }
             })?;
             let node = BaseFieldElement::from_canonical_bytes(&bytes)
