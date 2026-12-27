@@ -350,6 +350,22 @@ jobs:
           ]
 
         include:
+          # Include a test with a devnet in the Dijkstra era from epoch 0 (cardano-node 11.3.0 is not released yet: the node is the Leios release candidate built from its tag, run without the Leios mode)
+          - mode: "dijkstra"
+            era: ${{ fromJSON(needs.build-ubuntu.outputs.eras)[0] }}
+            next_era: ""
+            cardano_node_version: "11.3.0"
+            hard_fork_latest_era_at_epoch: 0
+            run_id: "#1"
+            extra_args: "--cardano-binary-url=https://github.com/input-output-hk/ouroboros-leios/releases/download/rc-2026w51a/cardano-node-leios-x86_64-linux.tar.gz --aggregate-signature-type=Concatenation full --check-client-cli-snapshot-converter"
+          # Include a test with a devnet forking from Conway to Dijkstra at epoch 2, before the Mithril nodes start: it covers the fork of the devnet and a mixed-era immutable history, not a live era switch of the Mithril nodes
+          - mode: "dijkstra-hard-fork"
+            era: ${{ fromJSON(needs.build-ubuntu.outputs.eras)[0] }}
+            next_era: ""
+            cardano_node_version: "11.3.0"
+            hard_fork_latest_era_at_epoch: 2
+            run_id: "#1"
+            extra_args: "--cardano-binary-url=https://github.com/input-output-hk/ouroboros-leios/releases/download/rc-2026w51a/cardano-node-leios-x86_64-linux.tar.gz --aggregate-signature-type=Concatenation full --check-client-cli-snapshot-converter"
           # Include a test with a signer using HTTP adapter for protocol configurations (instead of on-chain by default)
           - mode: "signer-legacy-http-protocol-configurations"
             era: ${{ fromJSON(needs.build-ubuntu.outputs.eras)[0] }}
