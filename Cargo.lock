@@ -4914,7 +4914,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-cardano-node-chain"
-version = "0.1.34"
+version = "0.1.35"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5099,7 +5099,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-common"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5141,7 +5141,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-dmq"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5184,7 +5184,7 @@ dependencies = [
 
 [[package]]
 name = "mithril-end-to-end"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "anyhow",
  "async-trait",
