@@ -23,6 +23,10 @@ As a minor extension, we have adopted a slightly different versioning convention
 
 - Preliminary support for upcoming `Cardano node` `11.3` and `12.0` in the signer, aggregator and client.
 
+- Support for the Cardano `Dijkstra` era (before Leios) in the signer and aggregator, with the sub-transactions included in the Cardano transactions certification.
+
+- Support for the `dijkstranet` Cardano network.
+
 - New `tools prune-certificates` command in the Mithril aggregator to prune the old certificates, and their signed entities, from its database, and reduce its size.
 - Automatic pruning of the old certificates, and their signed entities, by the Mithril aggregator at startup and at each new epoch (`certificate_retention_limit` parameter, `5` epochs by default), with an incremental vacuum of its database.
   - **Warning**: the first start after the upgrade can take a long time on a large database, as the aggregator database is entirely rebuilt to enable the incremental vacuum.
