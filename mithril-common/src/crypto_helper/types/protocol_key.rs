@@ -4,6 +4,7 @@ use std::{
     io::Write,
     ops::Deref,
     path::Path,
+    str::FromStr,
 };
 
 use anyhow::Context;
@@ -190,6 +191,17 @@ where
     }
 }
 
+impl<T> FromStr for ProtocolKey<T>
+where
+    T: ProtocolKeyCodec<T> + Serialize + DeserializeOwned + TryToBytes + TryFromBytes,
+{
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        T::decode_key(value)
+    }
+}
+
 impl<T> TryFrom<&str> for ProtocolKey<T>
 where
     T: ProtocolKeyCodec<T> + Serialize + DeserializeOwned + TryToBytes + TryFromBytes,
@@ -365,6 +377,23 @@ mod test {
         let deserialized: Container =
             serde_json::from_str(&serialized).expect("Deserialization should not fail");
         assert_eq!(expected, deserialized);
+    }
+
+    #[test]
+    fn parsing_a_string_gives_the_same_key_as_converting_it() {
+        let expected_key: ProtocolKey<VerificationKeyProofOfPossessionForConcatenation> =
+            VERIFICATION_KEY_JSON_HEX.try_into().unwrap();
+
+        let parsed_key = VERIFICATION_KEY_JSON_HEX.parse().expect("Parsing should not fail");
+
+        assert_eq!(expected_key, parsed_key);
+    }
+
+    #[test]
+    fn parsing_an_invalid_string_fails() {
+        "not a key"
+            .parse::<ProtocolKey<VerificationKeyProofOfPossessionForConcatenation>>()
+            .expect_err("Parsing an invalid string should fail");
     }
 
     #[test]
