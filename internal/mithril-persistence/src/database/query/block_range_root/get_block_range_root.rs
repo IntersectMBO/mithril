@@ -1,6 +1,6 @@
 use sqlite::Value;
 
-use mithril_common::entities::BlockNumber;
+use mithril_common::entities::{BlockNumber, BlockRange};
 
 use crate::database::record::BlockRangeRootRecord;
 use crate::sqlite::{Query, SourceAlias, SqLiteEntity, WhereCondition};
@@ -17,11 +17,15 @@ impl GetBlockRangeRootQuery {
         }
     }
 
-    pub fn contains_or_below_block_number(block_number: BlockNumber) -> Self {
+    pub fn fully_covered_at(block_number: BlockNumber) -> Self {
+        // The range containing the next block is the first range we cannot reuse.
+        let first_incomplete_start = BlockRange::start(BlockNumber(block_number.saturating_add(1)));
         Self {
             condition: WhereCondition::new(
                 "start < ?*",
-                vec![Value::Integer(*block_number as i64)],
+                vec![Value::Integer(
+                    i64::try_from(first_incomplete_start).unwrap_or(i64::MAX),
+                )],
             ),
         }
     }
@@ -51,7 +55,6 @@ impl Query for GetBlockRangeRootQuery {
 #[cfg(test)]
 mod tests {
     use mithril_common::crypto_helper::MKTreeNode;
-    use mithril_common::entities::BlockRange;
 
     use crate::database::query::GetBlockRangeRootQuery;
     use crate::database::query::block_range_root::test_helper::insert_block_range_roots;
@@ -81,75 +84,45 @@ mod tests {
     }
 
     #[test]
-    fn test_get_contains_or_below_block_number_with_empty_db() {
+    fn test_get_fully_covered_at_with_empty_db() {
         let connection = cardano_tx_db_connection().unwrap();
 
         let cursor: Vec<BlockRangeRootRecord> = connection
-            .fetch_collect(GetBlockRangeRootQuery::contains_or_below_block_number(
-                BlockNumber(100),
-            ))
+            .fetch_collect(GetBlockRangeRootQuery::fully_covered_at(BlockNumber(100)))
             .unwrap();
         assert_eq!(Vec::<BlockRangeRootRecord>::new(), cursor);
     }
 
     #[test]
-    fn test_get_contains_or_below_block_number_higher_than_the_highest_stored_block_range() {
+    fn test_get_fully_covered_at_higher_than_the_highest_stored_block_range() {
         let connection = cardano_tx_db_connection().unwrap();
         let dataset = block_range_root_dataset();
         insert_block_range_roots(&connection, dataset.clone());
 
         let cursor: Vec<BlockRangeRootRecord> = connection
-            .fetch_collect(GetBlockRangeRootQuery::contains_or_below_block_number(
-                BlockNumber(10_000),
-            ))
+            .fetch_collect(GetBlockRangeRootQuery::fully_covered_at(BlockNumber(
+                u64::MAX,
+            )))
             .unwrap();
 
         assert_eq!(dataset, cursor);
     }
 
     #[test]
-    fn test_get_contains_or_below_block_number_below_end_of_the_third_block_range() {
+    fn returns_a_range_starting_at_45_only_once_its_last_block_is_covered() {
         let connection = cardano_tx_db_connection().unwrap();
         let dataset = block_range_root_dataset();
         insert_block_range_roots(&connection, dataset.clone());
 
-        let cursor: Vec<BlockRangeRootRecord> = connection
-            .fetch_collect(GetBlockRangeRootQuery::contains_or_below_block_number(
-                BlockNumber(44),
-            ))
-            .unwrap();
+        for (beacon, expected_count) in [(44, 2), (45, 2), (47, 2), (58, 2), (59, 3), (60, 3)] {
+            let roots: Vec<BlockRangeRootRecord> = connection
+                .fetch_collect(GetBlockRangeRootQuery::fully_covered_at(BlockNumber(
+                    beacon,
+                )))
+                .unwrap();
 
-        assert_eq!(&dataset[0..2], &cursor);
-    }
-
-    #[test]
-    fn test_get_contains_or_below_block_number_equal_to_end_of_the_third_block_range() {
-        let connection = cardano_tx_db_connection().unwrap();
-        let dataset = block_range_root_dataset();
-        insert_block_range_roots(&connection, dataset.clone());
-
-        let cursor: Vec<BlockRangeRootRecord> = connection
-            .fetch_collect(GetBlockRangeRootQuery::contains_or_below_block_number(
-                BlockNumber(45),
-            ))
-            .unwrap();
-
-        assert_eq!(&dataset[0..2], &cursor);
-    }
-
-    #[test]
-    fn test_get_contains_or_below_block_number_after_end_of_the_third_block_range() {
-        let connection = cardano_tx_db_connection().unwrap();
-        let dataset = block_range_root_dataset();
-        insert_block_range_roots(&connection, dataset.clone());
-
-        let cursor: Vec<BlockRangeRootRecord> = connection
-            .fetch_collect(GetBlockRangeRootQuery::contains_or_below_block_number(
-                BlockNumber(46),
-            ))
-            .unwrap();
-
-        assert_eq!(dataset, cursor);
+            assert_eq!(&dataset[..expected_count], &roots, "beacon {beacon}");
+        }
     }
 
     #[test]

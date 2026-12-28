@@ -353,7 +353,7 @@ impl<S: MKTreeStorer> BlockRangeRootRetriever<S> for InMemoryChainDataStore {
         let block_ranges = self.block_range_roots.lock().await;
         let result: Vec<_> = block_ranges
             .iter()
-            .filter(|r| r.range.start < up_to_beacon)
+            .filter(|r| r.range.is_fully_covered_at(up_to_beacon))
             .cloned()
             .map(|r| (r.range, r.merkle_root))
             .collect();
@@ -1408,7 +1408,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn up_to_right_after_start_of_the_third_range_returns_the_first_three_ranges() {
+        async fn up_to_right_after_start_of_the_third_range_returns_the_first_two_ranges() {
             let store = Arc::new(
                 InMemoryChainDataStore::builder()
                     .with_block_range_roots(&test_data_set())
@@ -1421,7 +1421,7 @@ mod tests {
                 .await
                 .unwrap()
                 .collect();
-            assert_eq!(&test_data_set()[0..3], &stored_ranges);
+            assert_eq!(&test_data_set()[0..2], &stored_ranges);
         }
     }
 

@@ -491,23 +491,28 @@ mod tests {
     mod partial_block_ranges_proof {
         use super::*;
 
+        fn blocks_with_partial_range() -> Vec<CardanoBlockWithTransactions> {
+            (30..=48)
+                .map(|number| {
+                    let transactions = match number {
+                        30 => vec!["tx_hash-1"],
+                        48 => vec!["tx_hash-2"],
+                        _ => vec![],
+                    };
+                    CardanoBlockWithTransactions::new(
+                        format!("block_hash-{number}"),
+                        BlockNumber(number),
+                        SlotNumber(number),
+                        transactions,
+                    )
+                })
+                .collect()
+        }
+
         #[tokio::test]
         async fn compute_proof_when_last_range_is_partial_and_additional_block_range_were_stored_after_cache_computation()
          {
-            let initial_blocks_with_txs = vec![
-                CardanoBlockWithTransactions::new(
-                    "block_hash-30",
-                    BlockRange::LENGTH * 2,
-                    SlotNumber(100),
-                    vec!["tx_hash-1"],
-                ),
-                CardanoBlockWithTransactions::new(
-                    "block_hash-48",
-                    BlockRange::LENGTH * 3 + 3,
-                    SlotNumber(101),
-                    vec!["tx_hash-2"],
-                ),
-            ];
+            let initial_blocks_with_txs = blocks_with_partial_range();
             let additional_blocks_with_txs = vec![CardanoBlockWithTransactions::new(
                 "block_hash-50",
                 BlockRange::LENGTH * 3 + 5,
@@ -515,7 +520,7 @@ mod tests {
                 vec!["tx_hash-3"],
             )];
             let transactions: Vec<_> = into_transactions(&initial_blocks_with_txs);
-            // Transaction in a complete range
+            // Prove the transaction in the partial range after inserting a later block.
             let transactions_to_prove = filter_items_for_indices(&[1], &transactions);
             let beacon_to_prove = BlockRange::LENGTH * 3 + 3;
             // Partial block ranges are not pre-computed and stored in the database
@@ -563,22 +568,9 @@ mod tests {
         #[tokio::test]
         async fn compute_proof_when_last_block_range_is_partial_for_transactions_only_in_complete_ranges()
          {
-            let blocks_with_txs = vec![
-                CardanoBlockWithTransactions::new(
-                    "block_hash-30",
-                    BlockRange::LENGTH * 2,
-                    SlotNumber(100),
-                    vec!["tx_hash-1"],
-                ),
-                CardanoBlockWithTransactions::new(
-                    "block_hash-48",
-                    BlockRange::LENGTH * 3 + 3,
-                    SlotNumber(100),
-                    vec!["tx_hash-2"],
-                ),
-            ];
+            let blocks_with_txs = blocks_with_partial_range();
             let transactions: Vec<_> = into_transactions(&blocks_with_txs);
-            let transactions_to_prove = filter_items_for_indices(&[1], &transactions);
+            let transactions_to_prove = filter_items_for_indices(&[0], &transactions);
             let beacon_to_prove = BlockRange::LENGTH * 3 + 3;
             // Partial block ranges are not pre-computed and stored in the database
             let stored_block_ranges_max_end = BlockRange::LENGTH * 3;
@@ -610,22 +602,9 @@ mod tests {
         #[tokio::test]
         async fn compute_proof_when_last_block_range_is_partial_for_at_least_one_transaction_the_last_and_partial_range()
          {
-            let blocks_with_txs = vec![
-                CardanoBlockWithTransactions::new(
-                    "block_hash-30",
-                    BlockRange::LENGTH * 2,
-                    SlotNumber(100),
-                    vec!["tx_hash-1"],
-                ),
-                CardanoBlockWithTransactions::new(
-                    "block_hash-48",
-                    BlockRange::LENGTH * 3 + 3,
-                    SlotNumber(100),
-                    vec!["tx_hash-2"],
-                ),
-            ];
+            let blocks_with_txs = blocks_with_partial_range();
             let transactions: Vec<_> = into_transactions(&blocks_with_txs);
-            let transactions_to_prove = filter_items_for_indices(&[0], &transactions);
+            let transactions_to_prove = filter_items_for_indices(&[1], &transactions);
             let beacon_to_prove = BlockRange::LENGTH * 3 + 3;
             // Partial block ranges are not pre-computed and stored in the database
             let stored_block_ranges_max_end = BlockRange::LENGTH * 3;

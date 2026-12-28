@@ -220,8 +220,7 @@ from (select max(start) as highest from block_range_root) max_new,
             )
     }
 
-    /// Retrieve all the Block Range Roots in database for which their start number is below the given
-    /// block number.
+    /// Retrieve the roots of all block ranges fully covered at the given block number.
     pub async fn retrieve_block_range_roots_up_to(
         &self,
         block_number: BlockNumber,
@@ -229,9 +228,7 @@ from (select max(start) as highest from block_range_root) max_new,
         let block_range_roots = self
             .connection_pool
             .connection()?
-            .fetch(GetBlockRangeRootQuery::contains_or_below_block_number(
-                block_number,
-            ))?
+            .fetch(GetBlockRangeRootQuery::fully_covered_at(block_number))?
             .map(|record| -> (BlockRange, MKTreeNode) { record.into() })
             .collect::<Vec<_>>(); // TODO: remove this collect to return the iterator directly
 
