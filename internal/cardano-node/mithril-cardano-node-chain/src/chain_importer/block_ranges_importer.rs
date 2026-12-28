@@ -27,6 +27,12 @@ impl BlockRangeImporter {
         }
     }
 
+    /// Complete both sets of range roots from their respective last stored ranges.
+    pub async fn run_all(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
+        self.run(up_to_beacon).await?;
+        self.run_legacy(up_to_beacon).await
+    }
+
     /// Compute and store Merkle roots for all missing block ranges whose end block is at or below
     /// the given block number.
     ///
@@ -95,8 +101,7 @@ impl BlockRangeImporter {
     /// Compute and store Merkle roots for all missing legacy block ranges whose end block is at or
     /// below the given block number.
     ///
-    /// Computation resumes from the end of the latest stored legacy block range, or from block `0`
-    /// if none exists.
+    /// A completed range with no transactions has no root but still advances the next scan.
     pub async fn run_legacy(&self, up_to_block_range_end: BlockNumber) -> StdResult<()> {
         let block_ranges = match self.transaction_store.get_highest_legacy_block_range().await?.map(
             |highest_stored_block_range| {
@@ -118,6 +123,7 @@ impl BlockRangeImporter {
         );
 
         let mut block_ranges_with_merkle_root: Vec<(BlockRange, MKTreeNode)> = vec![];
+        let mut last_empty_range = None;
         for block_range in block_ranges {
             let transactions = self
                 .transaction_store
@@ -125,8 +131,10 @@ impl BlockRangeImporter {
                 .await?;
 
             if transactions.is_empty() {
+                last_empty_range = Some(block_range);
                 continue;
             }
+            last_empty_range = None;
 
             let merkle_root =
                 MKTree::<MKTreeStoreInMemory>::new_from_iter(transactions)?.compute_root()?;
@@ -153,7 +161,13 @@ impl BlockRangeImporter {
         );
         self.transaction_store
             .store_legacy_block_range_roots(block_ranges_with_merkle_root)
-            .await
+            .await?;
+
+        // An interruption before this write may repeat a scan, but cannot skip an unstored root.
+        if let Some(range) = last_empty_range {
+            self.transaction_store.mark_empty_legacy_block_range(range).await?;
+        }
+        Ok(())
     }
 }
 
@@ -436,6 +450,45 @@ mod tests {
                 .flat_map(|br| br.clone().into_transactions())
                 .collect();
             MKTree::<MKTreeStoreInMemory>::compute_root_from_iter(&tx).unwrap()
+        }
+
+        #[tokio::test]
+        async fn completed_empty_tail_is_not_scanned_again() {
+            let mut store = MockChainDataStore::new();
+            store
+                .expect_get_highest_legacy_block_range()
+                .once()
+                .returning(|| Ok(Some(BlockRange::from_block_number(BlockRange::LENGTH))));
+            store.expect_get_transactions_in_range().never();
+            let importer = BlockRangeImporter::new(Arc::new(store), TestLogger::stdout());
+
+            importer.run_legacy(BlockRange::LENGTH * 2).await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn failed_root_write_does_not_advance_past_empty_ranges() {
+            let mut store = MockChainDataStore::new();
+            store.expect_get_highest_legacy_block_range().returning(|| Ok(None));
+            store.expect_get_transactions_in_range().returning(|range| {
+                if range.start == BlockNumber(0) {
+                    Ok(vec![CardanoTransaction::new(
+                        "tx",
+                        BlockNumber(1),
+                        SlotNumber(1),
+                        "block",
+                    )])
+                } else {
+                    Ok(vec![])
+                }
+            });
+            store
+                .expect_store_legacy_block_range_roots()
+                .once()
+                .returning(|_| Err(anyhow::anyhow!("root write failed")));
+            store.expect_mark_empty_legacy_block_range().never();
+            let importer = BlockRangeImporter::new(Arc::new(store), TestLogger::stdout());
+
+            assert!(importer.run_legacy(BlockRange::LENGTH * 2).await.is_err());
         }
 
         #[tokio::test]

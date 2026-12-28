@@ -45,6 +45,7 @@ pub struct InMemoryChainDataStore {
     blocks_with_txs: Mutex<Vec<CardanoBlockWithTransactions>>,
     block_range_roots: Mutex<Vec<InMemoryBlockRangeRoot>>,
     legacy_block_range_roots: Mutex<Vec<InMemoryBlockRangeRoot>>,
+    last_empty_legacy_range: Mutex<Option<BlockRange>>,
 }
 
 impl Default for InMemoryChainDataStore {
@@ -99,6 +100,7 @@ impl InMemoryChainDataStoreBuilder {
             blocks_with_txs: Mutex::new(self.blocks_with_txs.clone()),
             block_range_roots: Default::default(),
             legacy_block_range_roots: Default::default(),
+            last_empty_legacy_range: Default::default(),
         });
 
         let discard_logger = Logger::root(slog::Discard, slog::o!());
@@ -118,6 +120,7 @@ impl InMemoryChainDataStoreBuilder {
             blocks_with_txs: Mutex::new(self.blocks_with_txs),
             block_range_roots: Mutex::new(self.block_range_roots),
             legacy_block_range_roots: Mutex::new(self.legacy_block_range_roots),
+            last_empty_legacy_range: Default::default(),
         }
     }
 }
@@ -257,8 +260,18 @@ impl ChainDataStore for InMemoryChainDataStore {
     }
 
     async fn get_highest_legacy_block_range(&self) -> StdResult<Option<BlockRange>> {
+        let last_empty = self.last_empty_legacy_range.lock().await.clone();
         let roots = self.legacy_block_range_roots.lock().await;
-        Ok(roots.iter().map(|record| record.range.clone()).max_by_key(|r| r.end))
+        Ok(roots
+            .iter()
+            .map(|record| record.range.clone())
+            .chain(last_empty)
+            .max())
+    }
+
+    async fn mark_empty_legacy_block_range(&self, range: BlockRange) -> StdResult<()> {
+        *self.last_empty_legacy_range.lock().await = Some(range);
+        Ok(())
     }
 
     async fn store_blocks_and_transactions(
@@ -320,21 +333,25 @@ impl ChainDataStore for InMemoryChainDataStore {
             .await
             .retain(|b| b.slot_number <= slot_number);
 
-        if let Some(highest_remaining_block_number) =
-            self.blocks_with_txs.lock().await.last().map(|tx| tx.block_number)
-        {
-            self.block_range_roots
-                .lock()
-                .await
-                .retain(|record| record.range.start < highest_remaining_block_number);
-            self.legacy_block_range_roots
-                .lock()
-                .await
-                .retain(|record| record.range.start < highest_remaining_block_number);
-        } else {
-            self.block_range_roots.lock().await.clear();
-            self.legacy_block_range_roots.lock().await.clear();
-        }
+        let first_affected_range = self
+            .blocks_with_txs
+            .lock()
+            .await
+            .last()
+            .map(|block| BlockRange::start(block.block_number))
+            .unwrap_or_default();
+        self.block_range_roots
+            .lock()
+            .await
+            .retain(|record| record.range.start < first_affected_range);
+        self.legacy_block_range_roots
+            .lock()
+            .await
+            .retain(|record| record.range.start < first_affected_range);
+        self.last_empty_legacy_range
+            .lock()
+            .await
+            .take_if(|range| range.start >= first_affected_range);
 
         Ok(())
     }

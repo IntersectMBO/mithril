@@ -48,6 +48,10 @@ impl ChainDataImporter for ChainDataImporterWithVacuum {
 
         Ok(())
     }
+
+    async fn import_block_range_roots(&self, up_to_beacon: BlockNumber) -> StdResult<()> {
+        self.wrapped_importer.import_block_range_roots(up_to_beacon).await
+    }
 }
 
 #[cfg(test)]

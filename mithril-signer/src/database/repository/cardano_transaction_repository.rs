@@ -64,8 +64,11 @@ impl ChainDataStore for SignerCardanoChainDataRepository {
     }
 
     async fn get_highest_legacy_block_range(&self) -> StdResult<Option<BlockRange>> {
-        let record = self.inner.retrieve_highest_legacy_block_range_root().await?;
-        Ok(record.map(|record| record.range))
+        self.inner.last_completed_legacy_range()
+    }
+
+    async fn mark_empty_legacy_block_range(&self, range: BlockRange) -> StdResult<()> {
+        self.inner.mark_empty_legacy_block_range(range)
     }
 
     async fn store_blocks_and_transactions(
@@ -177,18 +180,199 @@ impl<S: MKTreeStorer> BlockRangeRootRetriever<S> for SignerCardanoChainDataRepos
 
 #[cfg(test)]
 mod tests {
-    use mithril_cardano_node_chain::chain_importer::{CardanoChainDataImporter, ChainDataImporter};
+    use mithril_cardano_node_chain::chain_importer::{
+        CardanoChainDataImporter, ChainDataImporter, ChainDataImporterByChunk,
+    };
     use mithril_cardano_node_chain::entities::ScannedBlock;
     use mithril_cardano_node_chain::test::double::DumbBlockScanner;
+    use mithril_common::crypto_helper::MKTreeStoreInMemory;
+    use mithril_common::signable_builder::{CardanoTransactionsSignableBuilder, SignableBuilder};
     use mithril_common::temp_dir_create;
 
     use crate::database::test_helper::cardano_tx_db_connection_builder;
+    use crate::services::SignerChainDataImporter;
     use crate::test::TestLogger;
 
     use super::*;
 
     fn into_transactions(blocks: &[ScannedBlock]) -> Vec<CardanoTransaction> {
         blocks.iter().flat_map(|b| b.clone().into_transactions()).collect()
+    }
+
+    fn v1_signable_builder(
+        repository: Arc<SignerCardanoChainDataRepository>,
+        blocks: Vec<ScannedBlock>,
+    ) -> CardanoTransactionsSignableBuilder<MKTreeStoreInMemory> {
+        let importer = CardanoChainDataImporter::new(
+            Arc::new(DumbBlockScanner::new().forwards(vec![blocks])),
+            repository.clone(),
+            TestLogger::stdout(),
+        );
+        let chunk_importer = ChainDataImporterByChunk::new(
+            repository.clone(),
+            Arc::new(importer),
+            BlockRange::LENGTH * 2,
+            TestLogger::stdout(),
+        );
+        CardanoTransactionsSignableBuilder::new(
+            Arc::new(SignerChainDataImporter::new(Arc::new(chunk_importer))),
+            repository,
+        )
+    }
+
+    #[tokio::test]
+    async fn v1_signing_waits_for_the_last_block_even_when_it_has_no_transactions() {
+        let pool = cardano_tx_db_connection_builder(&temp_dir_create!().join("test.db"))
+            .build_pool(1)
+            .unwrap();
+        let repository = Arc::new(SignerCardanoChainDataRepository::new(Arc::new(pool)));
+        let beacon = BlockNumber(29);
+        let blocks = (0..=28)
+            .map(|n| {
+                ScannedBlock::new(
+                    format!("block-{n}"),
+                    BlockNumber(n),
+                    SlotNumber(n),
+                    vec![format!("tx-{n}")],
+                )
+            })
+            .collect();
+        let builder = v1_signable_builder(repository.clone(), blocks);
+
+        let error = builder.compute_protocol_message(beacon).await.unwrap_err();
+        assert!(
+            error.to_string().contains("do not cover beacon 29"),
+            "{error:?}"
+        );
+
+        let last_block =
+            ScannedBlock::new("block-29", beacon, SlotNumber(29), Vec::<String>::new());
+        let retry = v1_signable_builder(repository.clone(), vec![last_block]);
+        retry.compute_protocol_message(beacon).await.unwrap();
+        assert_eq!(
+            2,
+            repository.get_all_legacy_block_range_root().unwrap().len()
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_after_raw_blocks_are_stored_recovers_the_v1_signing_message() {
+        let beacon = BlockNumber(30);
+        let blocks = [10, 20, 30].map(|height| {
+            ScannedBlock::new(
+                format!("block-{height}"),
+                BlockNumber(height),
+                SlotNumber(height),
+                vec![format!("tx-{height}")],
+            )
+        });
+        let pool = Arc::new(
+            cardano_tx_db_connection_builder(&temp_dir_create!().join("test.db"))
+                .build_pool(1)
+                .unwrap(),
+        );
+        let repository = Arc::new(SignerCardanoChainDataRepository::new(pool.clone()));
+        let builder = v1_signable_builder(repository.clone(), blocks.to_vec());
+        let uninterrupted = builder.compute_protocol_message(beacon).await.unwrap();
+
+        // Keep the raw blocks and the first range, as if import stopped before storing the second.
+        pool.connection()
+            .unwrap()
+            .execute(
+                "delete from block_range_root where start = 15;
+                 delete from block_range_root_legacy where start = 15;",
+            )
+            .unwrap();
+
+        assert_eq!(
+            uninterrupted,
+            builder.compute_protocol_message(beacon).await.unwrap()
+        );
+        assert_eq!(
+            Some(BlockRange::from_block_number(BlockNumber(15))),
+            repository.get_highest_block_range().await.unwrap(),
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_legacy_ranges_survive_a_restart_and_are_recomputed_after_rollback() {
+        let temp_db = temp_dir_create!().join("test.db");
+        let open = || {
+            let pool = cardano_tx_db_connection_builder(&temp_db).build_pool(1).unwrap();
+            let repository = Arc::new(SignerCardanoChainDataRepository::new(Arc::new(pool)));
+            let importer = CardanoChainDataImporter::new(
+                Arc::new(DumbBlockScanner::new()),
+                repository.clone(),
+                TestLogger::stdout(),
+            );
+            (repository, importer)
+        };
+        let block = |n, transactions| {
+            CardanoBlockWithTransactions::new(
+                format!("{n:064x}"),
+                BlockNumber(n),
+                SlotNumber(n),
+                transactions,
+            )
+        };
+        let beacon = BlockNumber(45);
+        let last_range = Some(BlockRange::from_block_number(BlockNumber(30)));
+        {
+            let (repository, importer) = open();
+            repository
+                .store_blocks_and_transactions(vec![
+                    block(10, vec!["tx-10".to_string()]),
+                    block(20, vec![]),
+                    block(45, vec![]),
+                ])
+                .await
+                .unwrap();
+            importer.import_block_range_roots(beacon).await.unwrap();
+        }
+
+        let (repository, importer) = open();
+        assert_eq!(
+            last_range,
+            repository.get_highest_legacy_block_range().await.unwrap()
+        );
+        importer.import_block_range_roots(beacon).await.unwrap();
+        assert_eq!(
+            1,
+            repository
+                .retrieve_legacy_block_range_roots_up_to(beacon)
+                .await
+                .unwrap()
+                .count()
+        );
+
+        repository
+            .remove_rolled_chain_data_and_block_range(SlotNumber(20))
+            .await
+            .unwrap();
+        assert_eq!(
+            Some(BlockRange::from_block_number(BlockNumber(0))),
+            repository.get_highest_legacy_block_range().await.unwrap()
+        );
+        repository
+            .store_blocks_and_transactions(vec![
+                block(23, vec!["tx-23".to_string()]),
+                block(45, vec![]),
+            ])
+            .await
+            .unwrap();
+        importer.import_block_range_roots(beacon).await.unwrap();
+        assert_eq!(
+            last_range,
+            repository.get_highest_legacy_block_range().await.unwrap()
+        );
+        assert_eq!(
+            2,
+            repository
+                .retrieve_legacy_block_range_roots_up_to(beacon)
+                .await
+                .unwrap()
+                .count()
+        );
     }
 
     #[tokio::test]
@@ -209,7 +393,7 @@ mod tests {
                 vec!["tx_hash-3", "tx_hash-4"],
             ),
         ];
-        let up_to_block_number = BlockNumber(1000);
+        let up_to_block_number = blocks.last().unwrap().block_number;
         let transactions = into_transactions(&blocks);
 
         let (importer, repository) = {
