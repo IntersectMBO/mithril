@@ -35,9 +35,8 @@ cfg_num_integer! {
             return Err(RegisterError::ZeroTotalStake.into());
         }
 
-        // If phi_f = 1, then we automatically break with true
         if (phi_f - 1.0).abs() < PhiFValue::EPSILON {
-            return Ok(true);
+            return Ok(stake > 0);
         } else if !(phi_f > 0.0 && phi_f <= 1.0) {
             return Err(ProtocolError::PhiFValueOutOfRange(phi_f).into());
         }
@@ -107,9 +106,8 @@ cfg_rug! {
             return Err(RegisterError::ZeroTotalStake.into());
         }
 
-        // If phi_f = 1, then we automatically break with true
         if (phi_f - 1.0).abs() < PhiFValue::EPSILON {
-            return Ok(true);
+            return Ok(stake > 0);
         } else if !(phi_f > 0.0 && phi_f <= 1.0) {
             return Err(ProtocolError::PhiFValueOutOfRange(phi_f).into());
         }
@@ -193,6 +191,13 @@ mod tests {
                 "Unexpected error: {result:?}"
             );
         }
+    }
+
+    #[test]
+    fn only_positive_stake_wins_when_phi_f_is_one() {
+        let total_stake = 100;
+        assert!(!is_lottery_won(1.0, [0; 64], 0, total_stake).unwrap());
+        assert!(is_lottery_won(1.0, [255; 64], 1, total_stake).unwrap());
     }
 
     #[test]
